@@ -1,0 +1,9 @@
+[package]
+name = "haven-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Haven core: JSON codec and JSON-RPC 2.0 framing (no dependencies)."
+
+[dependencies]

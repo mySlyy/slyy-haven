@@ -1,0 +1,86 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Phase-1 budget for the daemon binary (bytes). Tightened per phase; see README.
+  HAVEND_LIMIT_LINUX: "460800"   # 450 KB
+  HAVEND_LIMIT_MACOS: "460800"   # 450 KB
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release
+      - run: scripts/size-check.sh target/release/havend "$HAVEND_LIMIT_LINUX"
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check bans licenses
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly # fuzzing only; shipped builds stay on stable
+      - run: cargo install cargo-fuzz --locked
+      - run: cd fuzz && cargo fuzz run json -- -max_total_time=120
+      - run: cd fuzz && cargo fuzz run rpc -- -max_total_time=120
+
+  macos:
+    runs-on: macos-14 # Apple silicon
+    env:
+      HAVEN_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      HAS_SIGNING: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release --target aarch64-apple-darwin
+      - run: scripts/size-check.sh target/aarch64-apple-darwin/release/havend "$HAVEND_LIMIT_MACOS"
+
+      # Signing + notarization run only when the secrets exist (see README: Release signing).
+      - name: Sign and notarize
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        env:
+          CERT_P12: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/haven.keychain-db"; KCPW="$(uuidgen)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 900 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          BIN=target/aarch64-apple-darwin/release/havend
+          codesign --force --options runtime --timestamp \
+            --identifier ai.slyy.havend \
+            --sign "Developer ID Application" --keychain "$KC" "$BIN"
+          codesign --verify --strict --verbose=2 "$BIN"
+          echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          ditto -c -k --keepParent "$BIN" "$RUNNER_TEMP/havend.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/havend.zip" --wait \
+            --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
+          scripts/size-check.sh "$BIN" "$HAVEND_LIMIT_MACOS"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: havend-macos-arm64
+          path: target/aarch64-apple-darwin/release/havend

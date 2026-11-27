@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/haven-core", "crates/havend"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+# Size is a requirement (plan: <= 1.25 MB installed per arch).
+# Stable Rust only: no build-std, no nightly flags.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false

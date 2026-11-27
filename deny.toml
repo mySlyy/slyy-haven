@@ -1,0 +1,17 @@
+# Size and attack-surface guard: these crates are banned in havend.
+# See the build plan: OS TLS, own HTTP/JSON, no async runtime, no bundled SQLite.
+[bans]
+multiple-versions = "deny"
+deny = [
+  { name = "tokio" }, { name = "async-std" }, { name = "smol" },
+  { name = "hyper" }, { name = "reqwest" }, { name = "ureq" },
+  { name = "rustls" }, { name = "ring" }, { name = "aws-lc-rs" }, { name = "openssl-src" },
+  { name = "serde_json" }, { name = "rusqlite" }, { name = "libsqlite3-sys" },
+  { name = "zbus" }, { name = "regex" }, { name = "chrono" }, { name = "encoding_rs" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+
+[advisories]
+yanked = "deny"
