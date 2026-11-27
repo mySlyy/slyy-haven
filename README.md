@@ -58,7 +58,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 - `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, Anthropic adapter; dependency-free, fuzzed
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); OS TLS, keystore, socket server
-- `fuzz/` — cargo-fuzz targets (`json`, `rpc`); nightly only for fuzzing
+- `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `sse`); nightly only for fuzzing
 - `scripts/size-check.sh` — byte budget gate
 
 ## Release signing (macOS)
