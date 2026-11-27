@@ -101,5 +101,47 @@ fn cli_status() {
         .output()
         .unwrap();
     assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("haven.v1"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""class":"smart""#));
+}
+
+#[test]
+fn chat_stream_reply_then_terminal_delta() {
+    // No key configured (and no keyring in CI): the stream must still reply
+    // first, then end with exactly one error delta.
+    let (_d, mut s) = start("chat");
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    call(
+        &mut s,
+        &mut r,
+        r#"{"jsonrpc":"2.0","id":1,"method":"haven/initialize","params":{"protocol":"haven.v1"}}"#,
+    );
+    let bad = call(
+        &mut s,
+        &mut r,
+        r#"{"jsonrpc":"2.0","id":2,"method":"chat/stream","params":{"class":"embed","messages":[]}}"#,
+    );
+    assert!(bad.contains("-32602"), "{bad}");
+    let ok = call(
+        &mut s,
+        &mut r,
+        r#"{"jsonrpc":"2.0","id":3,"method":"chat/stream","params":{"class":"fast","messages":[{"role":"user","content":"hi"}]}}"#,
+    );
+    assert!(
+        ok.contains(r#""id":3"#)
+            && ok.contains(r#""stream_id":"s1""#)
+            && ok.contains("claude-haiku-5-5"),
+        "{ok}"
+    );
+    let mut line = String::new();
+    r.read_line(&mut line).unwrap();
+    assert!(
+        line.contains(r#""method":"chat/delta""#) && line.contains(r#""type":"error""#),
+        "{line}"
+    );
+    let cancel = call(
+        &mut s,
+        &mut r,
+        r#"{"jsonrpc":"2.0","id":4,"method":"chat/cancel","params":{"stream_id":"s1"}}"#,
+    );
+    assert!(cancel.contains(r#""cancelled":false"#), "{cancel}");
 }

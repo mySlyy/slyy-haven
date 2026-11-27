@@ -10,12 +10,20 @@ Spec and build plan: the "Slyy Haven — functional spec" doc, tab "Build plan (
 
 | Done | Not yet |
 | --- | --- |
-| JSON codec, JSON-RPC 2.0 framing (no dependencies) | HTTPS client over OS TLS, Anthropic streaming |
-| `havend` socket server, thread per connection, socket mode 0600 | Keychain read |
-| Peer uid check (Linux `SO_PEERCRED`, macOS `getpeereid` + `LOCAL_PEERPID`) | Code-signature check (Slyy Team ID) — `signature_verified` is `false` |
-| `haven/initialize` (protocol check), `models/list` (classes only) | IMAP FETCH + MIME parse |
-| `haven status` CLI (same binary) | launchd agent, AppKit UI |
-| CI: Linux + macOS build, tests, size gate, fuzzing, banned crates, signing step | |
+| JSON codec, JSON-RPC 2.0 framing, HTTP/1.1 (Content-Length, chunked), SSE — dependency-free, fuzzed | IMAP FETCH + MIME parse |
+| `havend` socket server, thread per connection, socket mode 0600, same-uid check | Code-signature check (Slyy Team ID) — `signature_verified` is `false` |
+| OS TLS: system OpenSSL via dlopen (Linux), SecureTransport (macOS) | Grants (G1/G2), usage metering (U1), fallback chain (M4) |
+| HTTPS proxy via CONNECT, `NO_PROXY` | Network.framework TLS (SecureTransport is deprecated, TLS 1.2 max) |
+| Keystore: macOS Keychain, Linux Secret Service (libsecret via dlopen) | launchd agent, AppKit UI |
+| `chat/stream` + `chat/cancel`: Anthropic Messages API, streamed as `chat/delta` | Other providers (OpenAI-compatible, Google) |
+| CLI: `status`, `doctor`, `key set/delete`, `chat` | |
+
+Anthropic defaults: classes `smart`/`vision` → `claude-opus-5-5`, `fast` → `claude-haiku-5-5`;
+API version `2026-10-21`; automatic prompt caching (`cache_control`) on; server-side refusal
+fallbacks (`fallbacks: "default"`) on for models that support them; `max_tokens` 64000 when unset.
+
+Verified live (Linux): TLS to `api.anthropic.com` via system OpenSSL, request, 401 mapped to an
+`authentication_error` delta. A successful completion needs a real key: `haven key set anthropic`.
 
 ## Build
 
@@ -24,6 +32,8 @@ cargo test --workspace
 cargo build --release              # target/release/havend
 HAVEN_SOCKET=/tmp/h.sock target/release/havend &
 HAVEN_SOCKET=/tmp/h.sock target/release/havend status
+echo "$ANTHROPIC_KEY" | target/release/havend key set anthropic   # stored in Keychain / Secret Service
+HAVEN_SOCKET=/tmp/h.sock target/release/havend chat "Say hi"
 ```
 
 Stable Rust only. The release profile (`opt-level="z"`, fat LTO, `panic="abort"`, strip)
@@ -33,19 +43,21 @@ is part of the size budget; do not change it without a size note.
 
 | Build | havend | Note |
 | --- | --- | --- |
-| Linux x86-64, stable | 366 KB | 281 KB of it is the stable-Rust floor (empty hello-world) |
+| Linux x86-64, stable | 457 KB | 281 KB stable-Rust floor + ~176 KB Haven code |
 | macOS arm64 | measured in CI | |
 
-The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB.
-Expect the daemon total ~160 KB above plan unless phase 1 finds savings.
+The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
+is already the smallest; `"s"` is +10 KB). Haven's own code (~176 KB for socket, JSON, HTTP/SSE,
+Anthropic adapter, TLS glue, keystore) is inside the plan's ~220 KB budget for those parts.
+Phase-1 gate: 512 KB.
 
 CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`).
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
 
 ## Layout
 
-- `crates/haven-core` — JSON, JSON-RPC; dependency-free, fuzzed
-- `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`)
+- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, Anthropic adapter; dependency-free, fuzzed
+- `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); OS TLS, keystore, socket server
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`); nightly only for fuzzing
 - `scripts/size-check.sh` — byte budget gate
 
