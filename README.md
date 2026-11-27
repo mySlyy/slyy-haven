@@ -3,6 +3,7 @@
 One small local service that owns model selection, API keys and data-source
 connections for every Slyy app (Desktop, Mailr, Shot). Apps talk to it over a
 local socket (`haven.v1`, JSON-RPC 2.0) and never see a key or a password.
+Haven is a conduit: data fetching (mail, calendar, files, documents) is done by Slyyd.
 
 Spec and build plan: the "Slyy Haven — functional spec" doc, tab "Build plan (< 1 MB)".
 
@@ -10,7 +11,7 @@ Spec and build plan: the "Slyy Haven — functional spec" doc, tab "Build plan (
 
 | Done | Not yet |
 | --- | --- |
-| JSON codec, JSON-RPC 2.0 framing, HTTP/1.1 (Content-Length, chunked), SSE — dependency-free, fuzzed | IMAP FETCH + MIME parse |
+| JSON codec, JSON-RPC 2.0 framing, HTTP/1.1 (Content-Length, chunked), SSE — dependency-free, fuzzed | Slyyd conduit: forward `sources/list`, `tools/list`, `tools/call`, `resources/read` (Haven fetches no data itself) |
 | `havend` socket server, thread per connection, socket mode 0600, same-uid check | Code-signature check (Slyy Team ID) — `signature_verified` is `false` |
 | OS TLS: system OpenSSL via dlopen (Linux), SecureTransport (macOS) | Grants (G1/G2), usage metering (U1), fallback chain (M4) |
 | HTTPS proxy via CONNECT, `NO_PROXY` | Network.framework TLS (SecureTransport is deprecated, TLS 1.2 max) |
