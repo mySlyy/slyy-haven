@@ -43,8 +43,10 @@ impl Peer {
         me.is_some() && me == them && (cfg!(not(target_os = "macos")) || self.signature_ok_or_dev())
     }
 
+    /// Release builds with a Team ID require a verified signature; debug
+    /// builds (tests, development) accept Haven's own unsigned binary.
     fn signature_ok_or_dev(&self) -> bool {
-        self.signature_verified || crate::paths::TEAM_ID_UNSET
+        self.signature_verified || crate::paths::TEAM_ID_UNSET || cfg!(debug_assertions)
     }
 }
 

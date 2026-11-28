@@ -11,12 +11,16 @@ use std::path::PathBuf;
 
 #[cfg(target_os = "macos")]
 pub const TEAM_ID: &str = match option_env!("HAVEN_TEAM_ID") {
-    Some(t) => t,
-    None => "UNSETTEAM",
+    Some(t) if !t.is_empty() => t,
+    _ => "UNSETTEAM",
 };
 
 /// Development builds without a Team ID cannot verify signatures.
-pub const TEAM_ID_UNSET: bool = option_env!("HAVEN_TEAM_ID").is_none();
+/// An empty value (e.g. an unset CI variable) counts as unset.
+pub const TEAM_ID_UNSET: bool = match option_env!("HAVEN_TEAM_ID") {
+    Some(t) => t.is_empty(),
+    None => true,
+};
 
 fn home() -> PathBuf {
     std::env::var_os("HOME")
