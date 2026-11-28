@@ -149,10 +149,6 @@ impl Tls {
             Ok(t)
         }
     }
-
-    pub fn tcp(&self) -> &TcpStream {
-        &self.sock
-    }
 }
 
 impl Read for Tls {

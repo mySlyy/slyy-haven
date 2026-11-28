@@ -1,147 +1,238 @@
-//! End-to-end: start havend on a temp socket, talk JSON-RPC to it.
+//! End-to-end: start havend on a temp socket and state dir, talk JSON-RPC to it.
+//! The test binary plays a third-party app; `havend <cmd>` plays Haven's own CLI.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-struct Daemon(Child, std::path::PathBuf);
+struct Daemon {
+    child: Child,
+    sock: PathBuf,
+    data: PathBuf,
+}
+
 impl Drop for Daemon {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-        let _ = std::fs::remove_file(&self.1);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.sock);
+        let _ = std::fs::remove_dir_all(&self.data);
     }
 }
 
-fn start(name: &str) -> (Daemon, UnixStream) {
-    let sock = std::env::temp_dir().join(format!("haven-test-{}-{name}.sock", std::process::id()));
+impl Daemon {
+    fn start(name: &str) -> Daemon {
+        let base = std::env::temp_dir().join(format!("haven-test-{}-{name}", std::process::id()));
+        let sock = base.with_extension("sock");
+        let data = base.with_extension("d");
+        let _ = std::fs::remove_file(&sock);
+        let _ = std::fs::remove_dir_all(&data);
+        let child = Command::new(env!("CARGO_BIN_EXE_havend"))
+            .env("HAVEN_SOCKET", &sock)
+            .env("HAVEN_DATA_DIR", &data)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let d = Daemon { child, sock, data };
+        let t = Instant::now();
+        while UnixStream::connect(&d.sock).is_err() {
+            assert!(t.elapsed() < Duration::from_secs(5), "daemon did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        d
+    }
+
+    fn cli(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_havend"))
+            .args(args)
+            .env("HAVEN_SOCKET", &self.sock)
+            .env("HAVEN_DATA_DIR", &self.data)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    }
+
+    fn app(&self) -> App {
+        let s = UnixStream::connect(&self.sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        App {
+            r: BufReader::new(s.try_clone().unwrap()),
+            s,
+            id: 0,
+        }
+    }
+}
+
+struct App {
+    s: UnixStream,
+    r: BufReader<UnixStream>,
+    id: u32,
+}
+
+impl App {
+    fn line(&mut self) -> String {
+        let mut l = String::new();
+        self.r.read_line(&mut l).unwrap();
+        l
+    }
+    fn call(&mut self, method: &str, params: &str) -> String {
+        self.id += 1;
+        let msg = format!(
+            r#"{{"jsonrpc":"2.0","id":{},"method":"{method}","params":{params}}}"#,
+            self.id
+        );
+        self.s.write_all(msg.as_bytes()).unwrap();
+        self.s.write_all(b"\n").unwrap();
+        self.line()
+    }
+    fn init(&mut self) -> String {
+        self.call(
+            "haven/initialize",
+            r#"{"protocol":"haven.v1","app":{"name":"Test App"}}"#,
+        )
+    }
+}
+
+#[test]
+fn handshake_errors_and_permissions() {
+    let d = Daemon::start("hs");
+    let mut a = d.app();
+    assert!(
+        a.call("models/list", "{}").contains("-32002"),
+        "must initialize first"
+    );
+    assert!(a
+        .call("haven/initialize", r#"{"protocol":"haven.v2"}"#)
+        .contains("-32001"));
+    let init = a.init();
+    assert!(
+        init.contains(r#""protocol":"haven.v1""#) && init.contains(r#""app":"exe:"#),
+        "{init}"
+    );
+    assert!(a.call("nope", "{}").contains("-32601"));
+    // A third-party app may not decide grants or change config.
+    assert!(a
+        .call("grants/decide", r#"{"request_id":"r1","allow":true}"#)
+        .contains("-32004"));
+    assert!(a
+        .call("config/set", r#"{"slyyd":"vm:1"}"#)
+        .contains("-32004"));
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&d.sock).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+#[test]
+fn consent_flow() {
+    let d = Daemon::start("consent");
+    let mut a = d.app();
+    a.init();
+    let denied = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    assert!(
+        denied.contains("-32003") && denied.contains("grants/request"),
+        "{denied}"
+    );
+
+    let pending = a.call("grants/request", r#"{"classes":["fast"]}"#);
+    assert!(
+        pending.contains(r#""status":"pending""#) && pending.contains(r#""request_id":"r1""#),
+        "{pending}"
+    );
+
+    let (ok, list) = d.cli(&["grants", "list"]);
+    assert!(
+        ok && list.contains("Test App") && list.contains(r#""request_id":"r1""#),
+        "{list}"
+    );
+    let (ok, out) = d.cli(&["grants", "approve", "r1"]);
+    assert!(ok, "{out}");
+    let note = a.line();
+    assert!(
+        note.contains("grants/decided") && note.contains(r#""allowed":true"#),
+        "{note}"
+    );
+
+    // Granted now; the call stops at the (not yet built) Slyyd conduit.
+    let chat = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    assert!(
+        chat.contains("-32007") && chat.contains("not configured"),
+        "{chat}"
+    );
+    assert!(a
+        .call("grants/request", r#"{"classes":["fast"]}"#)
+        .contains(r#""status":"granted""#));
+    assert!(a
+        .call("models/list", "{}")
+        .contains(r#"{"class":"fast","granted":true}"#));
+
+    // Denial: no new prompt during the cooldown.
+    a.call("grants/request", r#"{"classes":["smart"]}"#);
+    let (ok, _) = d.cli(&["grants", "deny", "r2"]);
+    assert!(ok);
+    assert!(a.line().contains(r#""allowed":false"#));
+    assert!(a
+        .call("grants/request", r#"{"classes":["smart"]}"#)
+        .contains("-32003"));
+
+    // Config: Slyyd endpoint is set only through Haven's CLI/settings.
+    let (ok, _) = d.cli(&["config", "slyyd", "slyyd.example.invalid:7443"]);
+    assert!(ok);
+    let chat = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    assert!(
+        chat.contains("-32007") && chat.contains("not available yet"),
+        "{chat}"
+    );
+
+    // Revoke takes effect on the next call.
+    let key = list
+        .split(r#""app":""#)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    let (ok, _) = d.cli(&["grants", "revoke", &key]);
+    assert!(ok);
+    assert!(a
+        .call("chat/stream", r#"{"class":"fast","messages":[]}"#)
+        .contains("-32003"));
+}
+
+#[test]
+fn grants_survive_restart() {
+    let d = Daemon::start("restart");
+    let mut a = d.app();
+    a.init();
+    a.call("grants/request", r#"{"classes":["vision"]}"#);
+    assert!(d.cli(&["grants", "approve", "r1"]).0);
+    drop(a);
+    let data = d.data.clone();
+    let sock = d.sock.clone();
+    let mut d = d;
+    let _ = d.child.kill();
+    let _ = d.child.wait();
     let _ = std::fs::remove_file(&sock);
-    let child = Command::new(env!("CARGO_BIN_EXE_havend"))
+    d.child = Command::new(env!("CARGO_BIN_EXE_havend"))
         .env("HAVEN_SOCKET", &sock)
+        .env("HAVEN_DATA_DIR", &data)
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let d = Daemon(child, sock.clone());
     let t = Instant::now();
-    loop {
-        if let Ok(s) = UnixStream::connect(&sock) {
-            return (d, s);
-        }
-        assert!(t.elapsed() < Duration::from_secs(5), "daemon did not start");
+    while UnixStream::connect(&sock).is_err() {
+        assert!(t.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-fn call(s: &mut UnixStream, r: &mut BufReader<UnixStream>, msg: &str) -> String {
-    s.write_all(msg.as_bytes()).unwrap();
-    s.write_all(b"\n").unwrap();
-    let mut line = String::new();
-    r.read_line(&mut line).unwrap();
-    line
-}
-
-#[test]
-fn initialize_then_models() {
-    let (d, mut s) = start("init");
-    let mut r = BufReader::new(s.try_clone().unwrap());
-
-    let early = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":1,"method":"models/list"}"#,
-    );
-    assert!(early.contains("-32002"), "{early}");
-
-    let bad = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":2,"method":"haven/initialize","params":{"protocol":"haven.v2"}}"#,
-    );
-    assert!(bad.contains("-32001") && bad.contains("haven.v1"), "{bad}");
-
-    let ok = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":3,"method":"haven/initialize","params":{"protocol":"haven.v1","app":{"name":"test"}}}"#,
-    );
+    let mut a = d.app();
+    assert!(a.init().contains(r#""classes":["vision"]"#));
+    let (ok, doc) = d.cli(&["doctor"]);
     assert!(
-        ok.contains(r#""result""#) && ok.contains(r#""protocol":"haven.v1""#),
-        "{ok}"
+        ok && doc.contains("apps with grants: 1") && doc.contains("no secrets"),
+        "{doc}"
     );
-
-    let models = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":4,"method":"models/list"}"#,
-    );
-    assert!(models.contains(r#""class":"smart""#), "{models}");
-
-    let unknown = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":5,"method":"nope"}"#,
-    );
-    assert!(unknown.contains("-32601"), "{unknown}");
-
-    let garbage = call(&mut s, &mut r, "{not json");
-    assert!(garbage.contains("-32700"), "{garbage}");
-
-    let meta = std::fs::metadata(&d.1).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
-}
-
-#[test]
-fn cli_status() {
-    let (d, _s) = start("cli");
-    let out = Command::new(env!("CARGO_BIN_EXE_havend"))
-        .arg("status")
-        .env("HAVEN_SOCKET", &d.1)
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains(r#""class":"smart""#));
-}
-
-#[test]
-fn chat_stream_reply_then_terminal_delta() {
-    // No key configured (and no keyring in CI): the stream must still reply
-    // first, then end with exactly one error delta.
-    let (_d, mut s) = start("chat");
-    let mut r = BufReader::new(s.try_clone().unwrap());
-    call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":1,"method":"haven/initialize","params":{"protocol":"haven.v1"}}"#,
-    );
-    let bad = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":2,"method":"chat/stream","params":{"class":"embed","messages":[]}}"#,
-    );
-    assert!(bad.contains("-32602"), "{bad}");
-    let ok = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":3,"method":"chat/stream","params":{"class":"fast","messages":[{"role":"user","content":"hi"}]}}"#,
-    );
-    assert!(
-        ok.contains(r#""id":3"#)
-            && ok.contains(r#""stream_id":"s1""#)
-            && ok.contains("claude-haiku-5-5"),
-        "{ok}"
-    );
-    let mut line = String::new();
-    r.read_line(&mut line).unwrap();
-    assert!(
-        line.contains(r#""method":"chat/delta""#) && line.contains(r#""type":"error""#),
-        "{line}"
-    );
-    let cancel = call(
-        &mut s,
-        &mut r,
-        r#"{"jsonrpc":"2.0","id":4,"method":"chat/cancel","params":{"stream_id":"s1"}}"#,
-    );
-    assert!(cancel.contains(r#""cancelled":false"#), "{cancel}");
 }

@@ -7,24 +7,38 @@ Haven is a conduit: data fetching (mail, calendar, files, documents) is done by 
 
 Spec and build plan: the "Slyy Haven — functional spec" doc, tab "Build plan (< 1 MB)".
 
-## Status: phase 1 (size spike)
+## Architecture
+
+Apps (Slyy Desktop, Mailr, Shot) talk only to Haven over the local socket. Haven talks only to
+Slyyd, the Rust service on the user's Slyy VM. Slyyd holds provider keys, makes model calls, runs
+agents (via the replaceable TypeScript Pi-Host behind it) and fetches data. Haven holds **no
+secrets**: no keystore, no API keys, no passwords. Mailr keeps its own mail credentials; Slyyd its
+own MCP auth.
+
+## Status: phase 2 (local broker) in progress
 
 | Done | Not yet |
 | --- | --- |
-| JSON codec, JSON-RPC 2.0 framing, HTTP/1.1 (Content-Length, chunked), SSE — dependency-free, fuzzed | Slyyd conduit: forward `sources/list`, `tools/list`, `tools/call`, `resources/read` (Haven fetches no data itself) |
-| `havend` socket server, thread per connection, socket mode 0600, same-uid check | Code-signature check (Slyy Team ID) — `signature_verified` is `false` |
-| OS TLS: system OpenSSL via dlopen (Linux), SecureTransport (macOS) | Grants (G1/G2), usage metering (U1), fallback chain (M4) |
-| HTTPS proxy via CONNECT, `NO_PROXY` | Network.framework TLS (SecureTransport is deprecated, TLS 1.2 max) |
-| Keystore: macOS Keychain, Linux Secret Service (libsecret via dlopen) | launchd agent, AppKit UI |
-| `chat/stream` + `chat/cancel`: Anthropic Messages API, streamed as `chat/delta` | Other providers (OpenAI-compatible, Google) |
-| CLI: `status`, `doctor`, `key set/delete`, `chat` | |
+| JSON codec, JSON-RPC 2.0, HTTP/1.1, SSE — dependency-free, fuzzed | Slyyd conduit (phase 3; API owned by the Slyyd team) |
+| Socket server, thread per connection, socket mode 0600, same-uid check | AppKit consent sheet + settings (consent via CLI for now) |
+| App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | Usage view, launchd agent, self-update |
+| Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
+| `chat/stream` grant-checked, then `SLYYD_UNAVAILABLE` until the conduit exists | |
+| OS TLS (SecureTransport / system OpenSSL), HTTPS proxy; `doctor` checks Slyyd reachability | |
 
-Anthropic defaults: classes `smart`/`vision` → `claude-opus-5-5`, `fast` → `claude-haiku-5-5`;
-API version `2026-10-21`; automatic prompt caching (`cache_control`) on; server-side refusal
-fallbacks (`fallbacks: "default"`) on for models that support them; `max_tokens` 64000 when unset.
+## haven.v1 methods
 
-Verified live (Linux): TLS to `api.anthropic.com` via system OpenSSL, request, 401 mapped to an
-`authentication_error` delta. A successful completion needs a real key: `haven key set anthropic`.
+| Method | Who | Notes |
+| --- | --- | --- |
+| `haven/initialize` | any | protocol check; returns caller's app key and grants |
+| `models/list` | any | classes and whether this app may use them |
+| `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` during 24 h after a denial; result arrives as `grants/decided` notification |
+| `grants/list` | any / Haven | own grant; Haven's own UI/CLI sees all apps and pending requests |
+| `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | caller must be the Haven executable itself |
+| `chat/stream` | granted apps | forwards to Slyyd in phase 3 |
+
+Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRANT_DENIED,
+`-32004` FORBIDDEN, `-32007` SLYYD_UNAVAILABLE.
 
 ## Build
 
@@ -33,8 +47,9 @@ cargo test --workspace
 cargo build --release              # target/release/havend
 HAVEN_SOCKET=/tmp/h.sock target/release/havend &
 HAVEN_SOCKET=/tmp/h.sock target/release/havend status
-echo "$ANTHROPIC_KEY" | target/release/havend key set anthropic   # stored in Keychain / Secret Service
-HAVEN_SOCKET=/tmp/h.sock target/release/havend chat "Say hi"
+HAVEN_SOCKET=/tmp/h.sock target/release/havend grants list         # pending consent requests
+HAVEN_SOCKET=/tmp/h.sock target/release/havend grants approve r1
+HAVEN_SOCKET=/tmp/h.sock target/release/havend config slyyd vm.example.com:7443
 ```
 
 Stable Rust only. The release profile (`opt-level="z"`, fat LTO, `panic="abort"`, strip)
@@ -44,7 +59,7 @@ is part of the size budget; do not change it without a size note.
 
 | Build | havend | Note |
 | --- | --- | --- |
-| Linux x86-64, stable | 457 KB | 281 KB stable-Rust floor + ~176 KB Haven code |
+| Linux x86-64, stable | 448 KB | 281 KB stable-Rust floor + ~167 KB Haven code (phase 2 branch) |
 | macOS arm64 | measured in CI | |
 
 The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
@@ -57,9 +72,9 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 ## Layout
 
-- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, Anthropic adapter; dependency-free, fuzzed
-- `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); OS TLS, keystore, socket server
-- `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `sse`); nightly only for fuzzing
+- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, grants; dependency-free, fuzzed
+- `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS
+- `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `sse`, `grants`); nightly only for fuzzing
 - `scripts/size-check.sh` — byte budget gate
 
 ## Release signing (macOS)

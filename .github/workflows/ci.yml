@@ -39,6 +39,7 @@ jobs:
       - run: cd fuzz && cargo fuzz run rpc -- -max_total_time=120
       - run: cd fuzz && cargo fuzz run http -- -max_total_time=120
       - run: cd fuzz && cargo fuzz run sse -- -max_total_time=120
+      - run: cd fuzz && cargo fuzz run grants -- -max_total_time=120
 
   macos:
     runs-on: macos-14 # Apple silicon

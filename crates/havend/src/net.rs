@@ -3,7 +3,7 @@
 use crate::tls::Tls;
 use haven_core::http::{self, Url};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -13,16 +13,6 @@ const READ_TIMEOUT: Duration = Duration::from_secs(600);
 pub enum Conn {
     Tls(Box<Tls>),
     Plain(TcpStream),
-}
-
-impl Conn {
-    /// Unblocks a reader on another thread (used by chat/cancel).
-    pub fn shutdown_handle(&self) -> io::Result<TcpStream> {
-        match self {
-            Conn::Tls(t) => t.tcp().try_clone(),
-            Conn::Plain(s) => s.try_clone(),
-        }
-    }
 }
 
 impl Read for Conn {
@@ -47,10 +37,6 @@ impl Write for Conn {
             Conn::Plain(s) => s.flush(),
         }
     }
-}
-
-pub fn shutdown(s: &TcpStream) {
-    let _ = s.shutdown(Shutdown::Both);
 }
 
 fn tcp(host: &str, port: u16) -> io::Result<TcpStream> {
