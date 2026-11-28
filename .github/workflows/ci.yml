@@ -39,9 +39,12 @@ jobs:
       - run: cd fuzz && cargo fuzz run rpc -- -max_total_time=120
       - run: cd fuzz && cargo fuzz run http -- -max_total_time=120
       - run: cd fuzz && cargo fuzz run sse -- -max_total_time=120
+      - run: cd fuzz && cargo fuzz run grants -- -max_total_time=120
 
   macos:
-    runs-on: macos-14 # Apple silicon
+    # Same routing as slyy-desktop: repo/org variable SLYY_MACOS_RUNNER points at the
+    # self-hosted Mac (label `slyy-mac`); unset falls back to GitHub's macos-15 (Apple silicon).
+    runs-on: ${{ vars.SLYY_MACOS_RUNNER || 'macos-15' }}
     env:
       HAVEN_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       HAS_SIGNING: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}

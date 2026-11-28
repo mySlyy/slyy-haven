@@ -1,19 +1,20 @@
 //! Socket server: blocking I/O, one thread per connection (plan: no async runtime).
+//!
+//! Haven is a conduit: model calls and agent runs go to Slyyd (phase 3).
+//! This layer owns the local part: who the caller is, and what it may do.
 
-use crate::keystore;
 use crate::peer::{self, Peer};
-use crate::provider::{self, Cancel};
-use haven_core::anthropic;
+use crate::state::{self, Shared, Slyyd};
+use haven_core::grants::{Ask, Decision, CLASSES};
 use haven_core::json::Value;
 use haven_core::rpc::{self, code, Request, RpcError};
-use std::collections::HashMap;
 use std::io::{BufReader, BufWriter};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-/// Per-connection thread stack. Streams hold little state; keep threads cheap.
+/// Per-connection thread stack. Connections hold little state; keep threads cheap.
 const STACK: usize = 256 * 1024;
 
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
@@ -39,7 +40,15 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     Ok(l)
 }
 
-pub fn serve(listener: UnixListener) -> std::io::Result<()> {
+/// v1: on macOS release builds with a Team ID, only verified Slyy apps connect.
+fn admitted(p: &Peer) -> bool {
+    if cfg!(target_os = "macos") && !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
+        return p.signature_verified;
+    }
+    true
+}
+
+pub fn serve(listener: UnixListener, st: Shared) -> std::io::Result<()> {
     let me = peer::own_uid();
     for conn in listener.incoming() {
         let stream = match conn {
@@ -50,9 +59,14 @@ pub fn serve(listener: UnixListener) -> std::io::Result<()> {
             }
         };
         let peer = match peer::identify(&stream) {
-            Ok(p) if p.uid == me => p,
+            Ok(p) if p.uid == me && admitted(&p) => p,
             Ok(p) => {
-                eprintln!("havend: refused peer uid {}", p.uid);
+                eprintln!(
+                    "havend: refused peer uid {} pid {:?} ({})",
+                    p.uid,
+                    p.pid,
+                    p.app_key()
+                );
                 continue;
             }
             Err(e) => {
@@ -60,10 +74,11 @@ pub fn serve(listener: UnixListener) -> std::io::Result<()> {
                 continue;
             }
         };
+        let st = st.clone();
         let spawned = std::thread::Builder::new()
             .stack_size(STACK)
             .spawn(move || {
-                if let Err(e) = handle(stream, peer) {
+                if let Err(e) = handle(stream, peer, st) {
                     eprintln!("havend: connection: {e}");
                 }
             });
@@ -75,100 +90,146 @@ pub fn serve(listener: UnixListener) -> std::io::Result<()> {
 }
 
 type Writer = Arc<Mutex<BufWriter<UnixStream>>>;
-type Streams = Arc<Mutex<HashMap<String, Arc<Cancel>>>>;
-
-/// Most concurrent streams per connection (plan: >= 64 per daemon).
-const MAX_STREAMS: usize = 16;
 
 struct Session {
-    app: Option<String>,
+    name: Option<String>,
+    app: String,
+    haven: bool,
     w: Writer,
-    streams: Streams,
-    next_id: u64,
 }
-
-/// Work to start after the reply is written, so the reply precedes notifications.
-type Job = Box<dyn FnOnce() + Send>;
 
 fn send(w: &Writer, msg: &str) -> std::io::Result<()> {
     rpc::write_message(&mut *w.lock().unwrap(), msg)
 }
 
-fn handle(stream: UnixStream, peer: Peer) -> std::io::Result<()> {
+fn handle(stream: UnixStream, peer: Peer, st: Shared) -> std::io::Result<()> {
     let mut r = BufReader::new(stream.try_clone()?);
     let mut s = Session {
-        app: None,
+        name: None,
+        app: peer.app_key(),
+        haven: peer.is_haven(),
         w: Arc::new(Mutex::new(BufWriter::new(stream))),
-        streams: Arc::default(),
-        next_id: 0,
     };
     let mut buf = Vec::new();
-    let result = (|| {
-        while let Some(line) = rpc::read_message(&mut r, &mut buf)? {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let (reply, job) = match rpc::parse_request(&line) {
-                Err((id, e)) => (Some(rpc::error(id, e)), None),
-                Ok(req) => {
-                    let id = req.id.clone();
-                    let (out, job) = match dispatch(&mut s, &peer, req) {
-                        Ok((v, job)) => (Ok(v), job),
-                        Err(e) => (Err(e), None),
-                    };
-                    let reply = id.map(|id| match out {
-                        Ok(v) => rpc::result(id, v),
-                        Err(e) => rpc::error(id, e),
-                    });
-                    (reply, job)
-                }
-            };
-            if let Some(msg) = reply {
-                send(&s.w, &msg)?;
-            }
-            if let Some(job) = job {
-                let spawned = std::thread::Builder::new().stack_size(STACK).spawn(job);
-                if let Err(e) = spawned {
-                    eprintln!("havend: spawn stream: {e}");
-                }
-            }
+    while let Some(line) = rpc::read_message(&mut r, &mut buf)? {
+        if line.trim().is_empty() {
+            continue;
         }
-        Ok(())
-    })();
-    // Client went away: stop its streams so providers stop billing.
-    for c in s.streams.lock().unwrap().values() {
-        c.cancel();
+        let reply = match rpc::parse_request(&line) {
+            Err((id, e)) => Some(rpc::error(id, e)),
+            Ok(req) => {
+                let id = req.id.clone();
+                let out = dispatch(&mut s, &peer, &st, req);
+                id.map(|id| match out {
+                    Ok(v) => rpc::result(id, v),
+                    Err(e) => rpc::error(id, e),
+                })
+            }
+        };
+        if let Some(msg) = reply {
+            send(&s.w, &msg)?;
+        }
     }
-    result
+    Ok(())
 }
 
-fn dispatch(s: &mut Session, peer: &Peer, req: Request) -> Result<(Value, Option<Job>), RpcError> {
-    if req.method == "haven/initialize" {
-        return initialize(s, peer, &req.params).map(|v| (v, None));
+fn bad(msg: &'static str) -> RpcError {
+    RpcError::new(code::INVALID_PARAMS, msg)
+}
+
+fn io_err(e: std::io::Error) -> RpcError {
+    RpcError::new(code::INTERNAL, format!("state write failed: {e}"))
+}
+
+fn haven_only(s: &Session) -> Result<(), RpcError> {
+    if s.haven {
+        Ok(())
+    } else {
+        Err(RpcError::new(
+            code::FORBIDDEN,
+            "only Haven's own settings may do this",
+        ))
     }
-    if s.app.is_none() {
+}
+
+fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<Value, RpcError> {
+    if req.method == "haven/initialize" {
+        return initialize(s, peer, st, &req.params);
+    }
+    let Some(name) = s.name.clone() else {
         return Err(RpcError::new(
             code::NOT_INITIALIZED,
             "call haven/initialize first",
         ));
-    }
+    };
+    let p = &req.params;
     match req.method.as_str() {
-        "models/list" => Ok((models_list(), None)),
-        "chat/stream" => chat_stream(s, req.params),
-        "chat/cancel" => {
-            let id = req
-                .params
-                .get("stream_id")
+        "models/list" => Ok(models_list(s, st)),
+        "grants/request" => grants_request(s, &name, st, p),
+        "grants/list" => Ok(grants_list(s, st)),
+        "grants/decide" => {
+            haven_only(s)?;
+            let id = p
+                .get("request_id")
                 .and_then(Value::as_str)
-                .ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "stream_id required"))?;
-            let found = s.streams.lock().unwrap().get(id).cloned();
-            if let Some(c) = &found {
-                c.cancel();
+                .ok_or_else(|| bad("request_id required"))?;
+            let allow = p
+                .get("allow")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| bad("allow required"))?;
+            let found = st.lock().unwrap().decide(id, allow).map_err(io_err)?;
+            if !found {
+                return Err(bad("unknown request_id"));
             }
-            Ok((
-                Value::obj([("cancelled", Value::Bool(found.is_some()))]),
-                None,
-            ))
+            Ok(Value::obj([("decided", Value::Bool(true))]))
+        }
+        "grants/revoke" => {
+            haven_only(s)?;
+            let app = p
+                .get("app")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("app required"))?;
+            let mut g = st.lock().unwrap();
+            let revoked = g.grants.revoke(app);
+            g.save_grants().map_err(io_err)?;
+            Ok(Value::obj([("revoked", Value::Bool(revoked))]))
+        }
+        "config/get" => {
+            haven_only(s)?;
+            let g = st.lock().unwrap();
+            let v = g
+                .slyyd
+                .as_ref()
+                .map(|x| Value::str(format!("{}:{}", x.host, x.port)))
+                .unwrap_or(Value::Null);
+            Ok(Value::obj([("slyyd", v)]))
+        }
+        "config/set" => {
+            haven_only(s)?;
+            let v = match p.get("slyyd") {
+                Some(Value::Null) => None,
+                Some(Value::Str(x)) => {
+                    Some(Slyyd::parse(x).ok_or_else(|| bad("slyyd must be host:port"))?)
+                }
+                _ => return Err(bad("slyyd must be \"host:port\" or null")),
+            };
+            st.lock().unwrap().set_slyyd(v).map_err(io_err)?;
+            Ok(Value::obj([("saved", Value::Bool(true))]))
+        }
+        "chat/stream" => {
+            let class = p.get("class").and_then(Value::as_str).unwrap_or("smart");
+            if !CLASSES.contains(&class) {
+                return Err(bad("unknown class"));
+            }
+            let g = st.lock().unwrap();
+            if !g.grants.allows_class(&s.app, class) {
+                return Err(RpcError::new(
+                    code::GRANT_DENIED,
+                    format!("no grant for class {class}"),
+                )
+                .with_data(Value::obj([("hint", Value::str("call grants/request"))])));
+            }
+            Err(slyyd_unavailable(g.slyyd.is_some()))
         }
         _ => Err(RpcError::new(
             code::METHOD_NOT_FOUND,
@@ -177,67 +238,38 @@ fn dispatch(s: &mut Session, peer: &Peer, req: Request) -> Result<(Value, Option
     }
 }
 
-/// Start a completion. Replies `{stream_id, model}` at once; output follows as
-/// `chat/delta` notifications ending with a `done` or `error` delta.
-fn chat_stream(s: &mut Session, p: Value) -> Result<(Value, Option<Job>), RpcError> {
-    // TODO(G1): check this app's grant for the class before calling out.
-    let model = provider::resolve_model(&p).map_err(|e| RpcError::new(code::INVALID_PARAMS, e))?;
-    if p.get("messages").and_then(Value::as_arr).is_none() {
-        return Err(RpcError::new(
-            code::INVALID_PARAMS,
-            "messages must be an array",
-        ));
-    }
-    if s.streams.lock().unwrap().len() >= MAX_STREAMS {
-        return Err(RpcError::new(
-            code::FORBIDDEN,
-            "too many concurrent streams",
-        ));
-    }
-    s.next_id += 1;
-    let stream_id = format!("s{}", s.next_id);
-    let cancel = Arc::new(Cancel::default());
-    s.streams
-        .lock()
-        .unwrap()
-        .insert(stream_id.clone(), cancel.clone());
-    let reply = Value::obj([
-        ("stream_id", Value::str(stream_id.clone())),
-        ("model", Value::str(model.clone())),
-    ]);
-    let (w, streams) = (s.w.clone(), s.streams.clone());
-    let job: Job = Box::new(move || {
-        provider::stream_anthropic(&model, &p, cancel, |d| {
-            let params = Value::obj([
-                ("stream_id", Value::str(stream_id.clone())),
-                ("delta", d.to_value()),
-            ]);
-            // A write error means the app left; the read loop cancels us.
-            let _ = send(&w, &rpc::notification("chat/delta", params));
-        });
-        streams.lock().unwrap().remove(&stream_id);
-    });
-    Ok((reply, Some(job)))
+/// Phase 3 forwards to Slyyd; until then calls stop here with a clear reason.
+fn slyyd_unavailable(configured: bool) -> RpcError {
+    let msg = if configured {
+        "Slyyd conduit not available yet in this Haven build"
+    } else {
+        "Slyyd is not configured in Haven settings"
+    };
+    RpcError::new(code::SLYYD_UNAVAILABLE, msg)
 }
 
-fn initialize(s: &mut Session, peer: &Peer, p: &Value) -> Result<Value, RpcError> {
+fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Value, RpcError> {
     let requested = p
         .get("protocol")
         .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::new(code::INVALID_PARAMS, "protocol required"))?;
+        .ok_or_else(|| bad("protocol required"))?;
     if !rpc::protocol_compatible(requested) {
         return Err(
             RpcError::new(code::PROTOCOL_MISMATCH, "unsupported protocol")
                 .with_data(Value::obj([("required", Value::str(rpc::PROTOCOL))])),
         );
     }
-    // The app's self-declared name is display-only; identity comes from `peer`.
-    let name = p
+    // The self-declared name is display-only (consent sheet); identity is the peer.
+    let name: String = p
         .get("app")
         .and_then(|a| a.get("name"))
         .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    s.app = Some(name.to_string());
+        .unwrap_or("unknown app")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    s.name = Some(name);
     Ok(Value::obj([
         ("protocol", Value::str(rpc::PROTOCOL)),
         (
@@ -250,52 +282,134 @@ fn initialize(s: &mut Session, peer: &Peer, p: &Value) -> Result<Value, RpcError
         (
             "peer",
             Value::obj([
-                (
-                    "pid",
-                    peer.pid
-                        .map(|p| Value::Num(p as f64))
-                        .unwrap_or(Value::Null),
-                ),
+                ("app", Value::str(s.app.clone())),
                 ("signature_verified", Value::Bool(peer.signature_verified)),
             ]),
         ),
         (
             "capabilities",
-            Value::Arr(vec![Value::str("models"), Value::str("chat")]),
+            Value::Arr(vec![Value::str("grants"), Value::str("models")]),
         ),
-        ("grants", Value::Arr(Vec::new())),
+        ("grants", own_grant(s, st)),
     ]))
 }
 
-/// Classes and their current models (provider: Anthropic). Settings come in M2.
-fn models_list() -> Value {
-    let has_key = matches!(keystore::get("anthropic"), Ok(Some(_)));
-    let class = |name: &str| {
-        let m = anthropic::default_model(name)
-            .map(Value::str)
-            .unwrap_or(Value::Null);
-        Value::obj([("class", Value::str(name)), ("model", m)])
-    };
-    let models = ["claude-opus-5-5", "claude-haiku-5-5"]
+fn own_grant(s: &Session, st: &Shared) -> Value {
+    let g = st.lock().unwrap();
+    match g.grants.get(&s.app) {
+        Some(a) => Value::obj([
+            (
+                "classes",
+                Value::Arr(a.classes.iter().map(|c| Value::str(c.clone())).collect()),
+            ),
+            ("agent", Value::Bool(a.agent)),
+        ]),
+        None => Value::obj([
+            ("classes", Value::Arr(Vec::new())),
+            ("agent", Value::Bool(false)),
+        ]),
+    }
+}
+
+fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Value, RpcError> {
+    let ask = Ask::from_params(p).map_err(bad)?;
+    let mut g = st.lock().unwrap();
+    match g.grants.decide(&s.app, &ask, state::now()) {
+        Decision::Granted => Ok(Value::obj([("status", Value::str("granted"))])),
+        Decision::Denied => Err(RpcError::new(
+            code::GRANT_DENIED,
+            "denied recently; ask again later",
+        )),
+        Decision::Ask => {
+            let w = s.w.clone();
+            let id_cell: Arc<Mutex<String>> = Arc::default();
+            let id_for_notify = id_cell.clone();
+            let id = g.add_pending(
+                &s.app,
+                name,
+                ask.clone(),
+                Box::new(move |allowed| {
+                    let params = Value::obj([
+                        (
+                            "request_id",
+                            Value::str(id_for_notify.lock().unwrap().clone()),
+                        ),
+                        ("allowed", Value::Bool(allowed)),
+                    ]);
+                    // The app may be gone; that's fine, the grant is stored.
+                    let _ = send(&w, &rpc::notification("grants/decided", params));
+                }),
+            );
+            *id_cell.lock().unwrap() = id.clone();
+            // TODO(phase 2, macOS): show the AppKit consent sheet here.
+            eprintln!(
+                "havend: consent needed: {name} ({}) asks {}; request {id}",
+                s.app,
+                ask.to_value().to_json()
+            );
+            Ok(Value::obj([
+                ("status", Value::str("pending")),
+                ("request_id", Value::str(id)),
+            ]))
+        }
+    }
+}
+
+fn grants_list(s: &Session, st: &Shared) -> Value {
+    if !s.haven {
+        return Value::obj([
+            ("app", Value::str(s.app.clone())),
+            ("grants", own_grant(s, st)),
+        ]);
+    }
+    let g = st.lock().unwrap();
+    let apps = g
+        .grants
+        .apps
         .iter()
-        .map(|m| {
+        .map(|(k, a)| {
             Value::obj([
-                ("id", Value::str(*m)),
-                ("provider", Value::str("anthropic")),
-                ("available", Value::Bool(has_key)),
+                ("app", Value::str(k.clone())),
+                ("name", Value::str(a.name.clone())),
+                (
+                    "classes",
+                    Value::Arr(a.classes.iter().map(|c| Value::str(c.clone())).collect()),
+                ),
+                ("agent", Value::Bool(a.agent)),
+                ("denied_at", Value::Num(a.denied_at as f64)),
+            ])
+        })
+        .collect();
+    let mut pending: Vec<_> = g.pending.iter().collect();
+    pending.sort_by(|a, b| a.0.cmp(b.0));
+    let pending = pending
+        .into_iter()
+        .map(|(id, p)| {
+            Value::obj([
+                ("request_id", Value::str(id.clone())),
+                ("app", Value::str(p.app.clone())),
+                ("name", Value::str(p.name.clone())),
+                ("ask", p.ask.to_value()),
+            ])
+        })
+        .collect();
+    Value::obj([("apps", Value::Arr(apps)), ("pending", Value::Arr(pending))])
+}
+
+/// Classes and whether this app may use them. Concrete models come from Slyyd.
+fn models_list(s: &Session, st: &Shared) -> Value {
+    let g = st.lock().unwrap();
+    let classes = CLASSES
+        .iter()
+        .map(|c| {
+            Value::obj([
+                ("class", Value::str(*c)),
+                ("granted", Value::Bool(g.grants.allows_class(&s.app, c))),
             ])
         })
         .collect();
     Value::obj([
-        (
-            "classes",
-            Value::Arr(vec![
-                class("fast"),
-                class("smart"),
-                class("vision"),
-                class("embed"),
-            ]),
-        ),
-        ("models", Value::Arr(models)),
+        ("classes", Value::Arr(classes)),
+        ("slyyd_configured", Value::Bool(g.slyyd.is_some())),
     ])
 }

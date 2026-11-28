@@ -22,6 +22,7 @@ pub mod code {
     pub const FORBIDDEN: i64 = -32004;
     pub const BUDGET_EXCEEDED: i64 = -32005;
     pub const PROVIDER_ERROR: i64 = -32006;
+    pub const SLYYD_UNAVAILABLE: i64 = -32007;
 }
 
 #[derive(Debug, Clone, PartialEq)]

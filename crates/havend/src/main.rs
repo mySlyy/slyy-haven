@@ -1,27 +1,29 @@
 //! `havend` runs the daemon; the same binary called `haven` (or `havend <cmd>`)
 //! is the CLI. One binary keeps the install small.
+//!
+//! Haven holds no secrets: no keystore, no provider keys, no passwords.
 
-mod keystore;
 mod net;
 mod paths;
 mod peer;
-mod provider;
 mod server;
+mod state;
 mod tls;
 
+use haven_core::http::Url;
 use haven_core::json::{self, Value};
 use haven_core::rpc;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage: haven status | version | socket | doctor
-       haven key set <provider>      (reads the key from stdin)
-       haven key delete <provider>
-       haven chat [--class fast|smart|vision] <prompt>
+       haven grants [list]
+       haven grants approve|deny <request_id>
+       haven grants revoke <app>
+       haven config slyyd <host:port>|none
        havend [serve]";
-
-const PROVIDERS: &[&str] = &["anthropic"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -39,14 +41,23 @@ fn main() -> ExitCode {
             Ok(())
         }
         (_, ["doctor"]) => doctor(),
-        (_, ["key", "set", p]) => key_set(p),
-        (_, ["key", "delete", p]) => {
-            known(p).and_then(|p| keystore::delete(p).map_err(|e| e.to_string()))
+        (_, ["grants"]) | (_, ["grants", "list"]) => admin("grants/list", Value::Obj(Vec::new())),
+        (_, ["grants", verb @ ("approve" | "deny"), id]) => admin(
+            "grants/decide",
+            Value::obj([
+                ("request_id", Value::str(*id)),
+                ("allow", Value::Bool(*verb == "approve")),
+            ]),
+        ),
+        (_, ["grants", "revoke", app]) => {
+            admin("grants/revoke", Value::obj([("app", Value::str(*app))]))
         }
-        (_, ["chat", "--class", class, prompt @ ..]) if !prompt.is_empty() => {
-            chat(class, &prompt.join(" "))
+        (_, ["config", "slyyd", "none"]) => {
+            admin("config/set", Value::obj([("slyyd", Value::Null)]))
         }
-        (_, ["chat", prompt @ ..]) if !prompt.is_empty() => chat("smart", &prompt.join(" ")),
+        (_, ["config", "slyyd", hp]) => {
+            admin("config/set", Value::obj([("slyyd", Value::str(*hp))]))
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -62,6 +73,16 @@ fn main() -> ExitCode {
 }
 
 fn serve() -> ExitCode {
+    let st = match state::State::load(paths::data_dir()) {
+        Ok(s) => Arc::new(Mutex::new(s)),
+        Err(e) => {
+            eprintln!(
+                "havend: cannot load state from {}: {e}",
+                paths::data_dir().display()
+            );
+            return ExitCode::FAILURE;
+        }
+    };
     let path = paths::socket_path();
     let listener = match server::bind(&path) {
         Ok(l) => l,
@@ -75,7 +96,7 @@ fn serve() -> ExitCode {
         env!("CARGO_PKG_VERSION"),
         path.display()
     );
-    match server::serve(listener) {
+    match server::serve(listener, st) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("havend: {e}");
@@ -84,49 +105,11 @@ fn serve() -> ExitCode {
     }
 }
 
-fn known(p: &str) -> Result<&str, String> {
-    PROVIDERS
-        .iter()
-        .find(|x| **x == p)
-        .copied()
-        .ok_or_else(|| format!("unknown provider {p}"))
-}
-
-fn key_set(p: &str) -> Result<(), String> {
-    let p = known(p)?;
-    let mut key = String::new();
-    std::io::stdin()
-        .take(4096)
-        .read_to_string(&mut key)
-        .map_err(|e| e.to_string())?;
-    let key = key.trim();
-    if key.is_empty() || key.bytes().any(|c| c.is_ascii_control() || c == b' ') {
-        return Err("expected one key on stdin".into());
-    }
-    keystore::set(p, key).map_err(|e| e.to_string())?;
-    eprintln!("stored {p} key in {}", keystore::backend());
-    Ok(())
-}
-
-fn doctor() -> Result<(), String> {
-    println!("havend {} ({})", env!("CARGO_PKG_VERSION"), rpc::PROTOCOL);
-    println!("socket: {}", paths::socket_path().display());
-    println!("keystore: {}", keystore::backend());
-    for p in PROVIDERS {
-        let state = match keystore::get(p) {
-            Ok(Some(_)) => "set".to_string(),
-            Ok(None) => "not set".to_string(),
-            Err(e) => format!("error: {e}"),
-        };
-        println!("key {p}: {state}");
-    }
-    Ok(())
-}
-
 struct Client {
     r: BufReader<UnixStream>,
     w: BufWriter<UnixStream>,
     buf: Vec<u8>,
+    next: i64,
 }
 
 impl Client {
@@ -139,85 +122,72 @@ impl Client {
             r,
             w: BufWriter::new(s),
             buf: Vec::new(),
+            next: 0,
         };
         let params = Value::obj([
             ("protocol", Value::str(rpc::PROTOCOL)),
-            ("app", Value::obj([("name", Value::str("haven-cli"))])),
+            ("app", Value::obj([("name", Value::str("Haven CLI"))])),
         ]);
-        c.call(1, "haven/initialize", params)?;
+        c.call("haven/initialize", params)?;
         Ok(c)
     }
-    fn next(&mut self) -> Result<Value, String> {
-        let line = rpc::read_message(&mut self.r, &mut self.buf)
-            .map_err(|e| e.to_string())?
-            .ok_or("daemon closed the connection")?;
-        json::parse(&line).map_err(|e| format!("bad reply: {}", e.msg))
-    }
-    fn call(&mut self, id: i64, method: &str, params: Value) -> Result<Value, String> {
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.next += 1;
+        let id = self.next;
         rpc::write_message(&mut self.w, &rpc::request(id, method, params))
             .map_err(|e| e.to_string())?;
         loop {
-            let v = self.next()?;
+            let line = rpc::read_message(&mut self.r, &mut self.buf)
+                .map_err(|e| e.to_string())?
+                .ok_or("daemon closed the connection")?;
+            let v = json::parse(&line).map_err(|e| format!("bad reply: {}", e.msg))?;
             if v.get("id").and_then(Value::as_f64) != Some(id as f64) {
-                continue;
+                continue; // notification
             }
             if let Some(e) = v.get("error") {
-                return Err(e.to_json());
+                let msg = e.get("message").and_then(Value::as_str).unwrap_or("error");
+                return Err(msg.to_string());
             }
             return Ok(v.get("result").cloned().unwrap_or(Value::Null));
         }
     }
 }
 
-fn status() -> Result<(), String> {
-    let mut c = Client::connect()?;
-    let models = c.call(2, "models/list", Value::Obj(Vec::new()))?;
-    println!("running; {}", models.to_json());
+fn admin(method: &str, params: Value) -> Result<(), String> {
+    let v = Client::connect()?.call(method, params)?;
+    println!("{}", v.to_json());
     Ok(())
 }
 
-fn chat(class: &str, prompt: &str) -> Result<(), String> {
-    let mut c = Client::connect()?;
-    let params = Value::obj([
-        ("class", Value::str(class)),
-        (
-            "messages",
-            Value::Arr(vec![Value::obj([
-                ("role", Value::str("user")),
-                ("content", Value::str(prompt)),
-            ])]),
-        ),
-    ]);
-    let r = c.call(2, "chat/stream", params)?;
-    let sid = r
-        .get("stream_id")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let mut out = std::io::stdout().lock();
-    loop {
-        let v = c.next()?;
-        let Some(p) = v.get("params") else { continue };
-        if p.get("stream_id").and_then(Value::as_str) != Some(sid.as_str()) {
-            continue;
-        }
-        let d = p.get("delta").cloned().unwrap_or(Value::Null);
-        match d.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                let _ = write!(
-                    out,
-                    "{}",
-                    d.get("text").and_then(Value::as_str).unwrap_or("")
-                );
-                let _ = out.flush();
+fn status() -> Result<(), String> {
+    let v = Client::connect()?.call("models/list", Value::Obj(Vec::new()))?;
+    println!("running; {}", v.to_json());
+    Ok(())
+}
+
+fn doctor() -> Result<(), String> {
+    println!("havend {} ({})", env!("CARGO_PKG_VERSION"), rpc::PROTOCOL);
+    println!("socket: {}", paths::socket_path().display());
+    println!(
+        "state: {} (grants, config; no secrets)",
+        paths::data_dir().display()
+    );
+    let st = state::State::load(paths::data_dir()).map_err(|e| e.to_string())?;
+    println!("apps with grants: {}", st.grants.apps.len());
+    match &st.slyyd {
+        None => println!("slyyd: not configured (haven config slyyd <host:port>)"),
+        Some(s) => {
+            let url = Url {
+                https: true,
+                host: s.host.clone(),
+                port: s.port,
+                path: "/".into(),
+            };
+            match net::connect(&url) {
+                Ok(_) => println!("slyyd: {}:{} reachable, TLS ok", s.host, s.port),
+                Err(e) => println!("slyyd: {}:{} not reachable: {e}", s.host, s.port),
             }
-            Some("done") => {
-                let _ = writeln!(out);
-                eprintln!("[{}]", d.to_json());
-                return Ok(());
-            }
-            Some("error") => return Err(d.to_json()),
-            _ => {}
         }
     }
+    Ok(())
 }
