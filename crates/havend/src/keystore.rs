@@ -2,6 +2,10 @@
 //! Service (libsecret, loaded at run time). Never in files or env.
 //!
 //! Items: service "ai.slyy.haven", account "<provider>" (e.g. "anthropic").
+//!
+//! Policy: Haven stores no passwords, ever. Only API keys, OAuth tokens and
+//! device-key material. ("GenericPassword" below is just the Keychain item
+//! class name; "secret_password_*" is libsecret's API name.)
 
 use std::io;
 
