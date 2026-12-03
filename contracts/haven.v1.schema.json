@@ -1,0 +1,871 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mySlyy/.github/contracts/haven/v1/haven.schema.json",
+  "title": "haven.v1",
+  "description": "App <-> Slyy Haven. JSON-RPC 2.0, one JSON object per line (NDJSON), max 8 MiB per line, local socket mode 0600. Field names snake_case. Authored here (ADR 0002); havend and HavenKit are generated from it. Statuses: implemented = in havend main@369afcb; phase 3 = needs Haven->Slyyd link (B4); phase 4 = Desktop pass-through (B6).",
+  "x-transport": {
+    "framing": "ndjson",
+    "max_message_bytes": 8388608,
+    "socket": {
+      "macos": "~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock",
+      "linux": "$XDG_RUNTIME_DIR/slyy-haven.sock",
+      "override_env": "HAVEN_SOCKET",
+      "windows": "\\\\.\\pipe\\slyy-haven (planned, P18: pipe ACL + Authenticode peer check)"
+    },
+    "first_call": "haven/initialize; every other method before it fails with NOT_INITIALIZED",
+    "identity": "From the socket peer (uid, pid; macOS audit token -> code-signing identifier under the Slyy Team ID, P14), never from params. 'Haven only' methods require the peer to be Haven's own signed UI/CLI.",
+    "consent_display": "Consent UI shows peer.app (verified) and signature_verified; the self-declared name is secondary"
+  },
+  "x-methods": {
+    "haven/initialize": {
+      "caller": "any",
+      "params": "InitializeParams",
+      "result": "InitializeResult",
+      "status": "implemented"
+    },
+    "models/list": {
+      "caller": "app",
+      "params": null,
+      "result": "ModelsListResult",
+      "status": "implemented"
+    },
+    "grants/request": {
+      "caller": "app",
+      "params": "Ask",
+      "result": "GrantsRequestResult",
+      "status": "implemented",
+      "errors": [
+        "GRANT_DENIED (denied in the last 24 h)"
+      ]
+    },
+    "grants/list": {
+      "caller": "app | haven",
+      "params": null,
+      "result": "GrantsListResultApp | GrantsListResultHaven",
+      "status": "implemented"
+    },
+    "grants/decide": {
+      "caller": "haven",
+      "params": "GrantsDecideParams",
+      "result": {
+        "decided": true
+      },
+      "status": "implemented"
+    },
+    "grants/revoke": {
+      "caller": "haven",
+      "params": "GrantsRevokeParams",
+      "result": {
+        "revoked": "boolean"
+      },
+      "status": "implemented"
+    },
+    "config/get": {
+      "caller": "haven",
+      "params": null,
+      "result": "ConfigGetResult",
+      "status": "implemented"
+    },
+    "config/set": {
+      "caller": "haven",
+      "params": "ConfigSetParams",
+      "result": {
+        "saved": true
+      },
+      "status": "implemented; dev override once link/pair exists"
+    },
+    "chat/stream": {
+      "caller": "granted app",
+      "params": "ChatStreamParams",
+      "result": "ChatStreamResult",
+      "status": "phase 3 (today: grant check, then SLYYD_UNAVAILABLE)",
+      "errors": [
+        "GRANT_DENIED",
+        "SLYYD_UNAVAILABLE",
+        "BUDGET_EXCEEDED",
+        "PROVIDER_ERROR"
+      ]
+    },
+    "chat/cancel": {
+      "caller": "granted app",
+      "params": "ChatCancelParams",
+      "result": {
+        "cancelled": "boolean"
+      },
+      "status": "phase 3 (not in havend yet)"
+    },
+    "link/pair": {
+      "caller": "haven",
+      "params": "LinkPairParams",
+      "result": "LinkStatus",
+      "status": "phase 3 (ADR 0005)",
+      "errors": [
+        "INVALID_PARAMS (bad or expired code)",
+        "SLYYD_UNAVAILABLE",
+        "PAIRING_REJECTED"
+      ]
+    },
+    "link/status": {
+      "caller": "app | haven",
+      "params": null,
+      "result": "LinkStatus",
+      "status": "phase 3 (ADR 0005)"
+    },
+    "link/unpair": {
+      "caller": "haven",
+      "params": null,
+      "result": {
+        "unpaired": "boolean"
+      },
+      "status": "phase 3 (ADR 0005)"
+    },
+    "agent/open": {
+      "caller": "granted app (agent=true)",
+      "params": "AgentOpenParams",
+      "result": "AgentOpenResult",
+      "status": "phase 4 (B6)",
+      "errors": [
+        "GRANT_DENIED",
+        "SLYYD_UNAVAILABLE"
+      ]
+    },
+    "agent/send": {
+      "caller": "granted app (agent=true)",
+      "params": "AgentFrame",
+      "result": {
+        "sent": true
+      },
+      "status": "phase 4 (B6)"
+    },
+    "agent/close": {
+      "caller": "granted app (agent=true)",
+      "params": "AgentCloseParams",
+      "result": {
+        "closed": "boolean"
+      },
+      "status": "phase 4 (B6)"
+    }
+  },
+  "x-notifications": {
+    "grants/decided": {
+      "to": "the app that asked",
+      "params": "GrantsDecidedParams",
+      "status": "implemented"
+    },
+    "chat/delta": {
+      "to": "the app that started the stream",
+      "params": "ChatDeltaParams",
+      "status": "phase 3"
+    },
+    "agent/frame": {
+      "to": "the app that opened the channel",
+      "params": "AgentFrame",
+      "status": "phase 4 (B6)"
+    },
+    "agent/closed": {
+      "to": "the app that opened the channel",
+      "params": "AgentClosedParams",
+      "status": "phase 4 (B6)"
+    },
+    "link/changed": {
+      "to": "every initialized peer",
+      "params": "LinkStatus",
+      "status": "phase 3"
+    }
+  },
+  "x-errors": {
+    "PARSE_ERROR": -32700,
+    "INVALID_REQUEST": -32600,
+    "METHOD_NOT_FOUND": -32601,
+    "INVALID_PARAMS": -32602,
+    "INTERNAL": -32603,
+    "PROTOCOL_MISMATCH": -32001,
+    "NOT_INITIALIZED": -32002,
+    "GRANT_DENIED": -32003,
+    "FORBIDDEN": -32004,
+    "BUDGET_EXCEEDED": -32005,
+    "PROVIDER_ERROR": -32006,
+    "SLYYD_UNAVAILABLE": -32007,
+    "PAIRING_REJECTED": -32008
+  },
+  "$defs": {
+    "ModelClass": {
+      "enum": [
+        "fast",
+        "smart",
+        "vision",
+        "embed"
+      ],
+      "description": "Slyyd maps a class to a concrete model. Unknown values decode to unknown (ADR 0002)."
+    },
+    "AppGrant": {
+      "type": "object",
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelClass"
+          },
+          "uniqueItems": true
+        },
+        "agent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "classes",
+        "agent"
+      ],
+      "additionalProperties": false
+    },
+    "Ask": {
+      "type": "object",
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelClass"
+          },
+          "uniqueItems": true
+        },
+        "agent": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "At least one class or agent=true. Duplicates dropped.",
+      "anyOf": [
+        {
+          "required": [
+            "classes"
+          ],
+          "properties": {
+            "classes": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "agent"
+          ],
+          "properties": {
+            "agent": {
+              "const": true
+            }
+          }
+        }
+      ]
+    },
+    "ChatMessage": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "enum": [
+            "system",
+            "user",
+            "assistant"
+          ]
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ErrorData"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "InitializeParams": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "pattern": "^haven\\.v1(\\.[0-9]+)?$"
+        },
+        "app": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 64,
+              "description": "Display only. No control or format (bidi) characters. Identity is the socket peer, never this: the consent sheet shows the verified app key and signature_verified next to it.",
+              "pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "protocol"
+      ],
+      "additionalProperties": true
+    },
+    "InitializeResult": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": "haven.v1"
+        },
+        "server": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "peer": {
+          "type": "object",
+          "properties": {
+            "app": {
+              "type": "string",
+              "description": "App key Haven derived from the peer"
+            },
+            "signature_verified": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "app",
+            "signature_verified"
+          ],
+          "additionalProperties": false
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "Known: grants, models, chat (phase 3), link (phase 3), agent (phase 4). Unknown values ignored."
+          }
+        },
+        "grants": {
+          "$ref": "#/$defs/AppGrant"
+        }
+      },
+      "required": [
+        "protocol",
+        "server",
+        "peer",
+        "capabilities",
+        "grants"
+      ],
+      "additionalProperties": false
+    },
+    "ModelsListResult": {
+      "type": "object",
+      "properties": {
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "class": {
+                "$ref": "#/$defs/ModelClass"
+              },
+              "granted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "class",
+              "granted"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "slyyd_configured": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "classes",
+        "slyyd_configured"
+      ],
+      "additionalProperties": false
+    },
+    "GrantsRequestResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "granted",
+            "pending"
+          ]
+        },
+        "request_id": {
+          "type": "string",
+          "description": "Only when pending"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "GrantsListResultApp": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "grants": {
+          "$ref": "#/$defs/AppGrant"
+        }
+      },
+      "required": [
+        "app",
+        "grants"
+      ],
+      "additionalProperties": false,
+      "description": "Caller is an app: its own grant"
+    },
+    "GrantsListResultHaven": {
+      "type": "object",
+      "properties": {
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "classes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ModelClass"
+                }
+              },
+              "agent": {
+                "type": "boolean"
+              },
+              "denied_at": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Unix seconds, 0 = never"
+              }
+            },
+            "required": [
+              "app",
+              "name",
+              "classes",
+              "agent",
+              "denied_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "request_id": {
+                "type": "string"
+              },
+              "app": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "ask": {
+                "$ref": "#/$defs/Ask"
+              }
+            },
+            "required": [
+              "request_id",
+              "app",
+              "name",
+              "ask"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "apps",
+        "pending"
+      ],
+      "additionalProperties": false,
+      "description": "Caller is Haven's own UI: all apps"
+    },
+    "GrantsDecideParams": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "request_id",
+        "allow"
+      ],
+      "additionalProperties": false
+    },
+    "GrantsRevokeParams": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "app"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigGetResult": {
+      "type": "object",
+      "properties": {
+        "slyyd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "host:port"
+        }
+      },
+      "required": [
+        "slyyd"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigSetParams": {
+      "type": "object",
+      "properties": {
+        "slyyd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "host:port, or null to clear"
+        }
+      },
+      "required": [
+        "slyyd"
+      ],
+      "additionalProperties": false,
+      "description": "Developer override of the DART endpoint. Normal path: link/pair sets it from the pairing code (ADR 0005, P7)."
+    },
+    "ChatStreamParams": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/ModelClass",
+          "default": "smart"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatMessage"
+          },
+          "minItems": 1
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "additionalProperties": false,
+      "description": "No tools in v1 (C4 deferred). class defaults to smart."
+    },
+    "ChatStreamResult": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream_id"
+      ],
+      "additionalProperties": false
+    },
+    "ChatCancelParams": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream_id"
+      ],
+      "additionalProperties": false
+    },
+    "GrantsDecidedParams": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "allowed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "request_id",
+        "allowed"
+      ],
+      "additionalProperties": false
+    },
+    "ChatDeltaParams": {
+      "type": "object",
+      "properties": {
+        "stream_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "finish": {
+          "enum": [
+            "stop",
+            "length",
+            "cancelled",
+            "error"
+          ]
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "stream_id"
+      ],
+      "additionalProperties": false,
+      "description": "Zero or more deltas with text, then exactly one with finish. error only with finish=error.",
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "error"
+            ]
+          },
+          "then": {
+            "required": [
+              "finish"
+            ],
+            "properties": {
+              "finish": {
+                "const": "error"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ErrorData": {
+      "type": "object",
+      "description": "Optional error.data. PROTOCOL_MISMATCH -> required; GRANT_DENIED -> hint, retry_after; SLYYD_UNAVAILABLE -> configured.",
+      "properties": {
+        "required": {
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "retry_after": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix seconds when a new grants/request is accepted (24 h deny cooldown)"
+        },
+        "configured": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "LinkPairParams": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "QR payload {\"slyy\":1,\"url\",\"token\":\"ppt1.…\",\"exp\",\"spki\",\"spki_next\"} as text, or the ppt1. code alone when url is set"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^wss://",
+          "description": "Only when code is a bare ppt1. token"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    },
+    "LinkStatus": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "unpaired",
+            "paired",
+            "connecting",
+            "connected",
+            "revoked",
+            "repair_needed"
+          ],
+          "description": "repair_needed: the DART key matches neither pin (ADR 0005 pin rotation); Haven refuses to connect until paired again"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "wss://<dart-host>/v1/racp/ws"
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spki_pinned": {
+          "type": "boolean"
+        },
+        "racp": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RACP version negotiated, e.g. racp.v1"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "description": "Never contains the device token (ground rule 11 as amended by ADR 0005)."
+    },
+    "AgentOpenParams": {
+      "type": "object",
+      "properties": {
+        "subprotocol": {
+          "const": "pi-racp.v1.jsonrpc"
+        }
+      },
+      "required": [
+        "subprotocol"
+      ],
+      "additionalProperties": false
+    },
+    "AgentOpenResult": {
+      "type": "object",
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "racp": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id",
+        "racp"
+      ],
+      "additionalProperties": false
+    },
+    "AgentFrame": {
+      "type": "object",
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "frame": {
+          "type": "string",
+          "maxLength": 1048576,
+          "description": "One RACP JSON-RPC text frame, opaque to Haven (not parsed beyond size). Auth frames are refused: Haven adds its own device credential."
+        }
+      },
+      "required": [
+        "channel_id",
+        "frame"
+      ],
+      "additionalProperties": false
+    },
+    "AgentCloseParams": {
+      "type": "object",
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id"
+      ],
+      "additionalProperties": false
+    },
+    "AgentClosedParams": {
+      "type": "object",
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "code": {
+          "type": "integer",
+          "description": "WebSocket close code from Slyyd, e.g. 4401 revoked"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel_id",
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "x-errors-data": {
+    "PROTOCOL_MISMATCH": "{required: 'haven.v1'}",
+    "GRANT_DENIED": "{hint, retry_after?}",
+    "SLYYD_UNAVAILABLE": "{configured}"
+  }
+}

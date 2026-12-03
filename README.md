@@ -23,7 +23,8 @@ own MCP auth.
 | Socket server, thread per connection, socket mode 0600, same-uid check | AppKit consent sheet + settings (consent via CLI for now) |
 | App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | Usage view, launchd agent, self-update |
 | Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
-| `chat/stream` grant-checked, then `SLYYD_UNAVAILABLE` until the conduit exists | |
+| `chat/stream` grant-checked, then `SLYYD_UNAVAILABLE` until the conduit exists; `chat/cancel` answers `cancelled:false` | |
+| Wire types generated from the hub contract (`haven-core/src/proto.rs`, B1); CI checks pin and output | |
 | OS TLS (SecureTransport / system OpenSSL), HTTPS proxy; `doctor` checks Slyyd reachability | |
 
 ## haven.v1 methods
@@ -32,13 +33,24 @@ own MCP auth.
 | --- | --- | --- |
 | `haven/initialize` | any | protocol check; returns caller's app key and grants |
 | `models/list` | any | classes and whether this app may use them |
-| `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` during 24 h after a denial; result arrives as `grants/decided` notification |
+| `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` with `data.retry_after` during 24 h after a denial; result arrives as `grants/decided` notification |
 | `grants/list` | any / Haven | own grant; Haven's own UI/CLI sees all apps and pending requests |
 | `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | caller must be the Haven executable itself |
-| `chat/stream` | granted apps | forwards to Slyyd in phase 3 |
+| `chat/stream` | granted apps | forwards to Slyyd in phase 3 (RACP `completion/stream`, hub spec 001) |
+| `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; always `false` until phase 3 |
 
 Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRANT_DENIED,
-`-32004` FORBIDDEN, `-32007` SLYYD_UNAVAILABLE.
+`-32004` FORBIDDEN, `-32007` SLYYD_UNAVAILABLE (`data.configured`). Bad params: `-32602`, message names the field.
+
+## Contract (B1)
+
+The source of haven.v1 is the hub ([mySlyy/.github](https://github.com/mySlyy/.github) `contracts/haven/v1`).
+
+- `contracts/haven.v1.schema.json`: vendored byte for byte; `contracts/hub_ref`: hub commit it came from.
+- `crates/haven-core/src/proto.rs`: generated, never edited (`#[rustfmt::skip]`). Decode params and build results with it.
+- Change: hub PR first, then copy the schema, set `hub_ref`, and regenerate:
+  `python3 <hub>/scripts/gen_contracts.py gen --schema contracts/haven.v1.schema.json --lang rust-haven --out crates/haven-core/src/proto.rs --label contracts/haven/v1/haven.schema.json`
+- CI (`Contract check`) fails if the schema does not hash to the hub pin or `proto.rs` differs from the generator output.
 
 ## Build
 
@@ -71,7 +83,8 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 ## Layout
 
-- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, grants; dependency-free, fuzzed
+- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, grants, generated haven.v1 types (`proto`); dependency-free, fuzzed
+- `contracts/` — vendored hub schema + `hub_ref`
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `sse`, `grants`); nightly only for fuzzing
 - `scripts/size-check.sh` — byte budget gate

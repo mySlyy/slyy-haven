@@ -9,21 +9,9 @@ pub const PROTOCOL: &str = "haven.v1";
 /// Largest accepted message (requests carry chat history and attachments).
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 
-/// Error codes. -32700..-32600 are JSON-RPC's; Haven's own live in -32000..-32099.
-pub mod code {
-    pub const PARSE_ERROR: i64 = -32700;
-    pub const INVALID_REQUEST: i64 = -32600;
-    pub const METHOD_NOT_FOUND: i64 = -32601;
-    pub const INVALID_PARAMS: i64 = -32602;
-    pub const INTERNAL: i64 = -32603;
-    pub const PROTOCOL_MISMATCH: i64 = -32001;
-    pub const NOT_INITIALIZED: i64 = -32002;
-    pub const GRANT_DENIED: i64 = -32003;
-    pub const FORBIDDEN: i64 = -32004;
-    pub const BUDGET_EXCEEDED: i64 = -32005;
-    pub const PROVIDER_ERROR: i64 = -32006;
-    pub const SLYYD_UNAVAILABLE: i64 = -32007;
-}
+/// Error codes, from the contract (`x-errors`). -32700..-32600 are JSON-RPC's;
+/// Haven's own live in -32000..-32099.
+pub use crate::proto::error_code as code;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Request {
