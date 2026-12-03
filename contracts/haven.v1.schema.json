@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/mySlyy/.github/contracts/haven/v1/haven.schema.json",
   "title": "haven.v1",
-  "description": "App <-> Slyy Haven. JSON-RPC 2.0, one JSON object per line (NDJSON), max 8 MiB per line, local socket mode 0600. Field names snake_case. Authored here (ADR 0002); havend and HavenKit are generated from it. Statuses: implemented = in havend main@369afcb; phase 3 = needs Haven->Slyyd link (B4); phase 4 = Desktop pass-through (B6).",
+  "description": "App <-> Slyy Haven. JSON-RPC 2.0, one JSON object per line (NDJSON), max 8 MiB per line, local socket mode 0600. Field names snake_case. Authored here (ADR 0002); havend and HavenKit are generated from it. Statuses: implemented = in havend main@369afcb; phase 3 = needs Haven->Slyyd link (B4); phase 4 = Desktop pass-through (B6). Minor version haven.v1.1 adds assist/* and app_tools/call (ADR 0008); a client asks for haven.v1.1 and checks capabilities for \"assist\".",
   "x-transport": {
     "framing": "ndjson",
     "max_message_bytes": 8388608,
@@ -144,6 +144,35 @@
         "closed": "boolean"
       },
       "status": "phase 4 (B6)"
+    },
+    "assist/run": {
+      "caller": "granted app (agent=true)",
+      "params": "AssistRunParams",
+      "result": "AssistRunResult",
+      "status": "haven.v1.1, phase 3 (ADR 0008)",
+      "errors": [
+        "GRANT_DENIED",
+        "SLYYD_UNAVAILABLE",
+        "BUDGET_EXCEEDED",
+        "INVALID_PARAMS (tool name not <agent>__*)"
+      ]
+    },
+    "assist/cancel": {
+      "caller": "the app that started the run",
+      "params": "AssistRunRef",
+      "result": {},
+      "status": "haven.v1.1, phase 3 (ADR 0008)"
+    },
+    "assist/confirm": {
+      "caller": "the app that started the run",
+      "params": "AssistConfirmParams",
+      "result": "AssistConfirmResult",
+      "status": "haven.v1.1, phase 3 (ADR 0008)",
+      "errors": [
+        "INVALID_PARAMS (unknown or expired proposal: 15 min after done, or connection closed)",
+        "FORBIDDEN",
+        "PROVIDER_ERROR"
+      ]
     }
   },
   "x-notifications": {
@@ -171,6 +200,20 @@
       "to": "every initialized peer",
       "params": "LinkStatus",
       "status": "phase 3"
+    },
+    "assist/event": {
+      "to": "the app that started the run",
+      "params": "AssistEvent",
+      "status": "haven.v1.1, phase 3 (ADR 0008)"
+    }
+  },
+  "x-server-requests": {
+    "app_tools/call": {
+      "to": "the app that started the run, only if it initialized with capabilities.app_tools",
+      "params": "AppToolsCallParams",
+      "result": "AppToolsCallResult",
+      "status": "haven.v1.1, phase 3 (ADR 0008)",
+      "notes": "Only tools the app listed in this run. Ids are Haven's; the app echoes them. A call may arrive before the assist/run response. An app answers any other Haven request with -32601."
     }
   },
   "x-errors": {
@@ -319,6 +362,17 @@
           },
           "required": [],
           "additionalProperties": true
+        },
+        "capabilities": {
+          "type": "object",
+          "description": "What the app supports (haven.v1.1). app_tools: the app answers app_tools/call.",
+          "properties": {
+            "app_tools": {
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -330,7 +384,9 @@
       "type": "object",
       "properties": {
         "protocol": {
-          "const": "haven.v1"
+          "type": "string",
+          "pattern": "^haven\\.v1(\\.[0-9]+)?$",
+          "description": "Highest version both sides speak, e.g. haven.v1.1"
         },
         "server": {
           "type": "object",
@@ -369,7 +425,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "description": "Known: grants, models, chat (phase 3), link (phase 3), agent (phase 4). Unknown values ignored."
+            "description": "Known: grants, models, chat (phase 3), link (phase 3), agent (phase 4). Unknown values ignored, assist (haven.v1.1, phase 3)."
           }
         },
         "grants": {
@@ -611,7 +667,7 @@
         "messages"
       ],
       "additionalProperties": false,
-      "description": "No tools in v1 (C4 deferred). class defaults to smart."
+      "description": "No tools: agent runs with tools use assist/run (haven.v1.1, ADR 0008). class defaults to smart."
     },
     "ChatStreamResult": {
       "type": "object",
@@ -727,7 +783,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2048,
-          "description": "QR payload {\"slyy\":1,\"url\",\"token\":\"ppt1.…\",\"exp\",\"spki\",\"spki_next\"} as text, or the ppt1. code alone when url is set"
+          "description": "QR payload {\"slyy\":1,\"url\",\"token\":\"ppt1.\u2026\",\"exp\",\"spki\",\"spki_next\"} as text, or the ppt1. code alone when url is set"
         },
         "url": {
           "type": "string",
@@ -859,6 +915,316 @@
       "required": [
         "channel_id",
         "code"
+      ],
+      "additionalProperties": false
+    },
+    "AppTool": {
+      "type": "object",
+      "description": "A tool the app answers itself, for one run. Name is <agent>__<tool>; input_schema is JSON Schema. Read-only by contract: app tools never change data.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}__[a-z][a-z0-9_]{0,63}$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "input_schema"
+      ],
+      "additionalProperties": false
+    },
+    "AssistContext": {
+      "type": "object",
+      "description": "What the app knows where the user asked. kind is app-defined (Mailr: composing, reading, mailbox).",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "text": {
+          "type": "string"
+        },
+        "time_zone": {
+          "type": "string",
+          "description": "IANA name, e.g. Europe/Berlin"
+        },
+        "now": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "AssistRunParams": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "description": "Pi-Host agent profile, e.g. mailr. Slyyd decides which profiles an app key may run."
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "context": {
+          "$ref": "#/$defs/AssistContext"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AppTool"
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "agent",
+        "prompt"
+      ],
+      "additionalProperties": false
+    },
+    "AssistRunResult": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "AssistRunRef": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "AssistConfirmParams": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "proposal_id"
+      ],
+      "additionalProperties": false
+    },
+    "AssistConfirmResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "What the write did, for the user"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "Proposal": {
+      "type": "object",
+      "description": "Never applied by the agent; the app shows it and the user decides. draft: body, subject?, to?, cc?. event: title, start, end?, all_day?, location?, attendees?, video?, notes? (ISO 8601). action: proposal_id, title, detail, tool, arguments; runs only after assist/confirm.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "event",
+            "action"
+          ]
+        },
+        "body": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cc": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "title": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "all_day": {
+          "type": "boolean"
+        },
+        "location": {
+          "type": "string"
+        },
+        "attendees": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "video": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string",
+          "description": "<source>__<tool> on Pi-Host"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": true
+    },
+    "AssistEvent": {
+      "type": "object",
+      "description": "In order per run; may arrive before the assist/run response (buffer by run_id). Unknown kinds are ignored. text: append text. step: what the agent did. source: a cited non-app source. proposal: see Proposal. done / error: end of run.",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "text",
+            "step",
+            "source",
+            "proposal",
+            "done",
+            "error"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        },
+        "proposal": {
+          "$ref": "#/$defs/Proposal"
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "run_id",
+        "kind"
+      ],
+      "additionalProperties": true
+    },
+    "AppToolsCallParams": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "run_id",
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "ToolContent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "text"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": true
+    },
+    "AppToolsCallResult": {
+      "type": "object",
+      "description": "A failing tool is a result with is_error=true (the agent sees it), not a JSON-RPC error.",
+      "properties": {
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolContent"
+          }
+        },
+        "is_error": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "content"
       ],
       "additionalProperties": false
     }

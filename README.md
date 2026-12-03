@@ -38,6 +38,7 @@ own MCP auth.
 | `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | caller must be the Haven executable itself |
 | `chat/stream` | granted apps | forwards to Slyyd in phase 3 (RACP `completion/stream`, hub spec 001) |
 | `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; always `false` until phase 3 |
+| `assist/run`, `assist/cancel`, `assist/confirm`; `app_tools/call` (Haven → app) | granted apps (`agent`) | haven.v1.1 (hub ADR 0008): types generated, not served yet, so `-32601` and no `assist` capability until phase 3 |
 
 Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRANT_DENIED,
 `-32004` FORBIDDEN, `-32007` SLYYD_UNAVAILABLE (`data.configured`). Bad params: `-32602`, message names the field.

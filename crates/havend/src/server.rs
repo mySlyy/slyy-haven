@@ -214,10 +214,7 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
         }
         method::CONFIG_SET => {
             haven_only(s)?;
-            // Required but nullable: absent must not silently clear the endpoint.
-            if p.get("slyyd").is_none() {
-                return Err(bad("ConfigSetParams.slyyd: required"));
-            }
+            // Required but nullable: the generated decoder rejects an absent field (generator v2).
             let p = params(proto::ConfigSetParams::from_json(p))?;
             let v = match p.slyyd {
                 None => None,
