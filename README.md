@@ -20,12 +20,13 @@ own MCP auth.
 | Done | Not yet |
 | --- | --- |
 | JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | Slyyd conduit (phase 3; API owned by the Slyyd team) |
-| Socket server, thread per connection, socket mode 0600, same-uid check | AppKit consent sheet + settings (consent via CLI for now) |
-| App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | Usage view, launchd agent, self-update |
+| Socket server, thread per connection, socket mode 0600, same-uid check | Settings window (Slyyd endpoint via CLI for now), Windows tray |
+| App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | Usage view, self-update |
 | Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
 | `chat/stream` grant-checked, then `SLYYD_UNAVAILABLE` until the conduit exists; `chat/cancel` answers `cancelled:false` | |
 | Wire types generated from the hub contract (`haven-core/src/proto.rs`, B1); CI checks pin and output | |
 | OS TLS (SecureTransport / system OpenSSL), HTTPS proxy; `doctor` checks Slyyd reachability | |
+| macOS tray app (AppKit menu bar): daemon state, consent alerts, revoke, doctor; launchd agent via `SMAppService`; systemd user unit on Linux | |
 
 ## haven.v1 methods
 
@@ -109,3 +110,52 @@ base64 -i DeveloperID.p12 | gh secret set APPLE_CERT_P12_BASE64 -R mySlyy/slyy-h
 base64 -i AuthKey_XXXX.p8 | gh secret set APPLE_NOTARY_KEY_P8_BASE64 -R mySlyy/slyy-haven
 gh variable set APPLE_TEAM_ID -R mySlyy/slyy-haven --body XXXXXXXXXX
 ```
+
+## Tray app and service
+
+Users control Haven from a small menu-bar app on macOS (`macos/HavenTray`, Swift + AppKit,
+no SwiftUI, no packages; bundle id `ai.slyy.haven`, menu bar only). The CLI stays for
+development and CI. Windows comes later.
+
+```sh
+scripts/bundle-macos.sh --target aarch64-apple-darwin     # or x86_64-apple-darwin
+# -> target/aarch64-apple-darwin/bundle/Slyy Haven.app, prints the installed size
+```
+
+`Slyy Haven.app/Contents`:
+
+| Path | What |
+| --- | --- |
+| `MacOS/HavenTray` | tray (menu: daemon state, pending requests, apps with access + Revoke, Doctor…, background service, Start at Login) |
+| `MacOS/havend` | daemon + CLI |
+| `Library/LaunchAgents/ai.slyy.havend.plist` | launch agent: `BundleProgram` `Contents/MacOS/havend serve`, `RunAtLoad`, `KeepAlive` |
+| `Resources/{en,de}.lproj/Localizable.strings` | English, German (formal) |
+
+**Approvals go through the CLI.** `grants/decide`, `grants/revoke` and `config/*` accept only Haven
+itself (see methods table), so the tray never opens the socket: it runs the bundled
+`havend status`, `havend grants list` (every 3 s, one child process at a time, 5 s timeout),
+`havend grants approve|deny <id>`, `havend grants revoke <app>` and `havend doctor` off the
+main thread. In development that is the daemon's own executable; in a signed release it is
+`ai.slyy.havend`. A new pending request opens an alert that leads with the verified app key
+(`team:ABCDE12345/ai.slyy.mailr`, or `exe:<path>` marked unverified); the app's own name is
+labelled as its claim. Return does not allow; Esc denies. `HAVEN_BIN` points the tray at
+another `havend` for development; `HavenTray --self-test` runs the CLI plumbing headless (CI).
+
+**macOS (launchd).** On first start the tray registers the agent with
+`SMAppService.agent(plistName: "ai.slyy.havend.plist")` (macOS 13+); the user may have to allow
+it under System Settings → Login Items. The menu shows its state and turns it on or off;
+"Start at Login" uses `SMAppService.mainApp`. Quitting the tray leaves the daemon running.
+
+**Linux (systemd user service).** No tray yet; use the CLI. No socket activation: `havend`
+binds its socket itself.
+
+```sh
+install -Dm755 target/release/havend ~/.local/bin/havend
+install -Dm644 packaging/linux/slyy-havend.service ~/.config/systemd/user/slyy-havend.service
+systemctl --user daemon-reload && systemctl --user enable --now slyy-havend.service
+```
+
+CI (`macos` job) builds the bundle, fails above 1.1 MB installed (`BUNDLE_LIMIT_MACOS`, sum of
+file bytes), runs the self-test against the bundled daemon, and uploads the zipped app. With the
+signing secrets it signs `havend` (`ai.slyy.havend`), the tray (`ai.slyy.haven`) and the app with
+hardened runtime, notarizes the zipped app and staples it.
