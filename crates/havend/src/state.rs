@@ -1,14 +1,26 @@
 //! Shared daemon state: grants (persisted), pending consent requests, config.
 //! Files hold no secrets. Writes are atomic (temp + rename), mode 0600.
+//!
+//! Every change is written to disk first and committed to memory only after
+//! the write succeeded. Nothing here writes to a socket: callers get the
+//! waiting connections back and notify them after releasing the state lock.
 
 use haven_core::grants::{Ask, Store};
 use haven_core::json::{self, Value};
-use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// One app connection's writer, shared by its reader thread and notifiers.
+pub type Writer = Arc<Mutex<BufWriter<UnixStream>>>;
+
+/// Open consent requests kept at most (oldest dropped first).
+pub const MAX_PENDING: usize = 64;
+/// An unanswered consent request is dropped after this; the app may ask again.
+pub const PENDING_TTL_SECS: u64 = 3600;
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -17,14 +29,14 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Called when a pending request is decided (allowed?).
-pub type Notify = Box<dyn FnOnce(bool) + Send>;
-
 pub struct Pending {
     pub app: String,
     pub name: String,
     pub ask: Ask,
-    notify: Vec<Notify>,
+    created: u64,
+    /// Connections waiting for `grants/decided`. Weak: a closed connection is
+    /// freed at once instead of being kept alive by its open request.
+    waiters: Vec<Weak<Mutex<BufWriter<UnixStream>>>>,
 }
 
 /// Where Slyyd listens (no secret; set in Haven settings).
@@ -53,7 +65,8 @@ impl Slyyd {
 pub struct State {
     dir: PathBuf,
     pub grants: Store,
-    pub pending: HashMap<String, Pending>,
+    /// Open consent requests in creation order (ids increase).
+    pub pending: Vec<(String, Pending)>,
     next_id: u64,
     pub slyyd: Option<Slyyd>,
 }
@@ -97,14 +110,23 @@ impl State {
         Ok(State {
             dir,
             grants,
-            pending: HashMap::new(),
+            pending: Vec::new(),
             next_id: 0,
             slyyd,
         })
     }
 
-    pub fn save_grants(&self) -> io::Result<()> {
-        write_atomic(&self.dir.join("grants.json"), &self.grants.to_json())
+    fn write_grants(&self, store: &Store) -> io::Result<()> {
+        write_atomic(&self.dir.join("grants.json"), &store.to_json())
+    }
+
+    /// Revoke an app: written to disk, then applied.
+    pub fn revoke(&mut self, app: &str) -> io::Result<bool> {
+        let mut next = self.grants.clone();
+        let revoked = next.revoke(app);
+        self.write_grants(&next)?;
+        self.grants = next;
+        Ok(revoked)
     }
 
     pub fn set_slyyd(&mut self, s: Option<Slyyd>) -> io::Result<()> {
@@ -120,48 +142,74 @@ impl State {
         Ok(())
     }
 
-    /// Queue a consent request; an identical open request is reused.
-    pub fn add_pending(&mut self, app: &str, name: &str, ask: Ask, notify: Notify) -> String {
+    /// Drop expired requests, then the oldest ones beyond the cap.
+    fn prune(&mut self, now: u64) {
+        self.pending
+            .retain(|(_, p)| now.saturating_sub(p.created) < PENDING_TTL_SECS);
+        while self.pending.len() >= MAX_PENDING {
+            self.pending.remove(0);
+        }
+    }
+
+    /// Queue a consent request; an identical open request is reused and the
+    /// caller is added to its waiters once.
+    pub fn add_pending(&mut self, app: &str, name: &str, ask: Ask, waiter: &Writer) -> String {
+        let now = now();
+        self.pending
+            .retain(|(_, p)| now.saturating_sub(p.created) < PENDING_TTL_SECS);
+        let weak = Arc::downgrade(waiter);
         if let Some((id, p)) = self
             .pending
             .iter_mut()
             .find(|(_, p)| p.app == app && p.ask == ask)
         {
-            p.notify.push(notify);
+            p.waiters.retain(|w| w.strong_count() > 0);
+            if !p.waiters.iter().any(|w| w.ptr_eq(&weak)) {
+                p.waiters.push(weak);
+            }
             return id.clone();
         }
+        self.prune(now);
         self.next_id += 1;
         let id = format!("r{}", self.next_id);
-        self.pending.insert(
+        self.pending.push((
             id.clone(),
             Pending {
                 app: app.to_string(),
                 name: name.to_string(),
                 ask,
-                notify: vec![notify],
+                created: now,
+                waiters: vec![weak],
             },
-        );
+        ));
         id
     }
 
-    /// Apply the user's decision. Returns false for an unknown request id.
-    pub fn decide(&mut self, id: &str, allow: bool) -> io::Result<bool> {
-        let Some(p) = self.pending.remove(id) else {
-            return Ok(false);
+    /// Apply the user's decision: written to disk, then applied. Returns the
+    /// connections still waiting, to be notified after the lock is released;
+    /// `None` for an unknown or expired request id.
+    pub fn decide(&mut self, id: &str, allow: bool) -> io::Result<Option<Vec<Writer>>> {
+        let Some(i) = self.pending.iter().position(|(k, _)| k == id) else {
+            return Ok(None);
         };
-        self.grants.resolve(&p.app, &p.name, &p.ask, allow, now());
-        self.save_grants()?;
-        for n in p.notify {
-            n(allow);
+        let now = now();
+        let p = &self.pending[i].1;
+        if now.saturating_sub(p.created) >= PENDING_TTL_SECS {
+            self.pending.remove(i);
+            return Ok(None);
         }
-        Ok(true)
+        let mut next = self.grants.clone();
+        next.resolve(&p.app, &p.name, &p.ask, allow, now);
+        self.write_grants(&next)?;
+        self.grants = next;
+        let (_, p) = self.pending.remove(i);
+        Ok(Some(p.waiters.iter().filter_map(Weak::upgrade).collect()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn slyyd_parse() {
@@ -178,39 +226,29 @@ mod tests {
         assert!(Slyyd::parse("https://vm:1").is_none());
     }
 
+    fn writer() -> Writer {
+        let (a, _b) = UnixStream::pair().unwrap();
+        Arc::new(Mutex::new(BufWriter::new(a)))
+    }
+
     #[test]
     fn pending_and_persistence() {
         let dir = std::env::temp_dir().join(format!("haven-state-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = State::load(dir.clone()).unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
         let ask = Ask {
             classes: vec!["fast".into()],
             agent: false,
         };
-        let h = hits.clone();
-        let a = s.add_pending(
-            "exe:/x",
-            "X",
-            ask.clone(),
-            Box::new(move |ok| {
-                assert!(ok);
-                h.fetch_add(1, Ordering::SeqCst);
-            }),
-        );
-        let h = hits.clone();
-        let b = s.add_pending(
-            "exe:/x",
-            "X",
-            ask,
-            Box::new(move |_| {
-                h.fetch_add(1, Ordering::SeqCst);
-            }),
-        );
+        let (w1, w2) = (writer(), writer());
+        let a = s.add_pending("exe:/x", "X", ask.clone(), &w1);
+        let b = s.add_pending("exe:/x", "X", ask.clone(), &w2);
+        let c = s.add_pending("exe:/x", "X", ask.clone(), &w2);
         assert_eq!(a, b, "identical requests share one prompt");
-        assert!(s.decide(&a, true).unwrap());
-        assert_eq!(hits.load(Ordering::SeqCst), 2);
-        assert!(!s.decide(&a, true).unwrap());
+        assert_eq!(b, c);
+        let waiters = s.decide(&a, true).unwrap().unwrap();
+        assert_eq!(waiters.len(), 2, "each connection notified once");
+        assert!(s.decide(&a, true).unwrap().is_none());
         s.set_slyyd(Slyyd::parse("vm:9000")).unwrap();
         let back = State::load(dir.clone()).unwrap();
         assert!(back.grants.allows_class("exe:/x", "fast"));
@@ -221,6 +259,60 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closed_connections_are_not_kept_alive() {
+        let dir = std::env::temp_dir().join(format!("haven-state-weak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::load(dir.clone()).unwrap();
+        let ask = Ask {
+            classes: vec!["vision".into()],
+            agent: false,
+        };
+        let w = writer();
+        let id = s.add_pending("exe:/y", "Y", ask, &w);
+        drop(w);
+        // The request survives the app; the connection does not.
+        assert!(s.decide(&id, true).unwrap().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_is_capped() {
+        let dir = std::env::temp_dir().join(format!("haven-state-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::load(dir.clone()).unwrap();
+        let w = writer();
+        for i in 0..(MAX_PENDING + 10) {
+            let ask = Ask {
+                classes: vec!["fast".into()],
+                agent: false,
+            };
+            s.add_pending(&format!("exe:/app{i}"), "A", ask, &w);
+        }
+        assert!(s.pending.len() <= MAX_PENDING);
+        assert_eq!(s.pending.first().unwrap().0, "r11", "oldest dropped first");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_write_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("haven-state-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::load(dir.clone()).unwrap();
+        let ask = Ask {
+            classes: vec!["smart".into()],
+            agent: false,
+        };
+        let w = writer();
+        let id = s.add_pending("exe:/z", "Z", ask, &w);
+        // A directory where grants.json's temp file must go makes the write fail.
+        std::fs::create_dir_all(dir.join("grants.tmp")).unwrap();
+        assert!(s.decide(&id, true).is_err());
+        assert!(!s.grants.allows_class("exe:/z", "smart"), "not applied");
+        assert_eq!(s.pending.len(), 1, "request still open");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

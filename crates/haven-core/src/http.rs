@@ -313,15 +313,15 @@ mod tests {
 
     #[test]
     fn url() {
-        let u = Url::parse("https://api.anthropic.com/v1/messages?x=1").unwrap();
+        let u = Url::parse("https://dart.example.com/v1/run?x=1").unwrap();
         assert_eq!(
             (u.https, u.host.as_str(), u.port, u.path.as_str()),
-            (true, "api.anthropic.com", 443, "/v1/messages?x=1")
+            (true, "dart.example.com", 443, "/v1/run?x=1")
         );
-        let u = Url::parse("http://localhost:11434").unwrap();
+        let u = Url::parse("http://localhost:7443").unwrap();
         assert_eq!(
             (u.port, u.path.as_str(), u.host_header()),
-            (11434, "/", "localhost:11434".to_string())
+            (7443, "/", "localhost:7443".to_string())
         );
         assert!(Url::parse("ftp://x").is_none());
         assert!(Url::parse("https://user@host/").is_none());
@@ -334,11 +334,11 @@ mod tests {
         let mut out = Vec::new();
         assert!(write_request(&mut out, "GET", &u, &[("x", "a\r\nInjected: 1")], b"").is_err());
         out.clear();
-        write_request(&mut out, "POST", &u, &[("x-api-key", "k")], b"{}").unwrap();
+        write_request(&mut out, "POST", &u, &[("x-request-id", "k")], b"{}").unwrap();
         let s = String::from_utf8(out).unwrap();
-        assert!(
-            s.starts_with("POST /p HTTP/1.1\r\nHost: h\r\nx-api-key: k\r\nContent-Length: 2\r\n")
-        );
+        assert!(s.starts_with(
+            "POST /p HTTP/1.1\r\nHost: h\r\nx-request-id: k\r\nContent-Length: 2\r\n"
+        ));
         assert!(s.ends_with("\r\n\r\n{}"));
     }
 

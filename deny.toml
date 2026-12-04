@@ -8,6 +8,8 @@ deny = [
   { name = "rustls" }, { name = "ring" }, { name = "aws-lc-rs" }, { name = "openssl-src" },
   { name = "serde_json" }, { name = "rusqlite" }, { name = "libsqlite3-sys" },
   { name = "zbus" }, { name = "regex" }, { name = "chrono" }, { name = "encoding_rs" },
+  # Phase 3 (RACP over WebSocket) uses OS TLS and its own small WebSocket code.
+  { name = "tungstenite" }, { name = "native-tls" }, { name = "openssl" }, { name = "security-framework" },
 ]
 
 [licenses]

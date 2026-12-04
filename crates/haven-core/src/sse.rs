@@ -1,4 +1,4 @@
-//! Server-Sent Events parser (the streaming format of Anthropic, OpenAI and others).
+//! Server-Sent Events parser. Kept for phase 3; RACP over WebSocket may not need it (CRIE R5).
 
 use std::io::{self, BufRead, Read};
 

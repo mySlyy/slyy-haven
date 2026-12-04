@@ -1,9 +1,9 @@
 # Slyy Haven
 
-One small local service that owns model selection, API keys and data-source
-connections for every Slyy app (Desktop, Mailr, Shot). Apps talk to it over a
-local socket (`haven.v1`, JSON-RPC 2.0) and never see a key or a password.
-Haven is a conduit: data fetching (mail, calendar, files, documents) is done by Slyyd.
+One small local service on the user's devices: the only conduit from Slyy apps
+(Desktop, Mailr, Shot) to the user's DART, where Slyyd holds the keys, calls models,
+runs agents and fetches data. Apps talk to Haven over a local socket (`haven.v1`,
+JSON-RPC 2.0). Haven decides which app may do what, and stores no secrets.
 
 Spec and build plan: the "Slyy Haven — functional spec" doc, tab "Build plan (< 1 MB)".
 
@@ -41,7 +41,7 @@ own MCP auth.
 | `assist/run`, `assist/cancel`, `assist/confirm`; `app_tools/call` (Haven → app) | granted apps (`agent`) | haven.v1.1 (hub ADR 0008): types generated, not served yet, so `-32601` and no `assist` capability until phase 3 |
 
 Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRANT_DENIED,
-`-32004` FORBIDDEN, `-32007` SLYYD_UNAVAILABLE (`data.configured`). Bad params: `-32602`, message names the field.
+`-32004` FORBIDDEN, `-32007` SLYYD_UNAVAILABLE (`data.configured`); `-32005` BUDGET_EXCEEDED and `-32006` PROVIDER_ERROR are reserved by the contract and not sent yet. Bad params: `-32602`, message names the field.
 
 ## Contract (B1)
 
@@ -77,7 +77,7 @@ is part of the size budget; do not change it without a size note.
 
 The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
 is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP/SSE,
-TLS glue, identity, grants). Plan target: ~825 KB installed incl. AppKit UI; gate today 512 KB.
+TLS glue, identity, grants). Plan target: ~840 KB installed incl. the tray app (soft cap 1 MB); gate today 512 KB.
 
 CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`).
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).

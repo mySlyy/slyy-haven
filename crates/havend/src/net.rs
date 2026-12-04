@@ -7,7 +7,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Streams can pause while the model thinks; keep this generous.
+/// Long-lived connection to Slyyd; phase 3 replaces this with RACP keepalive.
 const READ_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub enum Conn {
@@ -90,7 +90,7 @@ fn proxy_for(url: &Url) -> Option<Url> {
 
 pub fn connect(url: &Url) -> io::Result<Conn> {
     if !url.https {
-        // Plain HTTP only for loopback (Ollama, LM Studio).
+        // Plain HTTP only for loopback (local development of Slyyd).
         if !matches!(url.host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

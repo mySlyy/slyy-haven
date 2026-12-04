@@ -4,7 +4,7 @@
 //! This layer owns the local part: who the caller is, and what it may do.
 
 use crate::peer::{self, Peer};
-use crate::state::{self, Shared, Slyyd};
+use crate::state::{self, Shared, Slyyd, Writer};
 use haven_core::grants::{Ask, Decision, CLASSES, DENY_COOLDOWN_SECS};
 use haven_core::json::Value;
 use haven_core::proto::{self, method, notification, DecodeError, ModelClass};
@@ -14,9 +14,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Per-connection thread stack. Connections hold little state; keep threads cheap.
 const STACK: usize = 256 * 1024;
+/// An app that stops reading its replies loses its connection instead of
+/// blocking whoever writes to it.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
@@ -50,35 +54,38 @@ fn admitted(p: &Peer) -> bool {
 }
 
 pub fn serve(listener: UnixListener, st: Shared) -> std::io::Result<()> {
-    let me = peer::own_uid();
     for conn in listener.incoming() {
         let stream = match conn {
             Ok(s) => s,
             Err(e) => {
+                // Out of file descriptors and similar: back off instead of spinning.
                 eprintln!("havend: accept: {e}");
-                continue;
-            }
-        };
-        let peer = match peer::identify(&stream) {
-            Ok(p) if p.uid == me && admitted(&p) => p,
-            Ok(p) => {
-                eprintln!(
-                    "havend: refused peer uid {} pid {:?} ({})",
-                    p.uid,
-                    p.pid,
-                    p.app_key()
-                );
-                continue;
-            }
-            Err(e) => {
-                eprintln!("havend: peer identity: {e}");
+                std::thread::sleep(Duration::from_millis(100));
                 continue;
             }
         };
         let st = st.clone();
+        // Identify the caller on its own thread: a slow signature check must
+        // not hold up other connections.
         let spawned = std::thread::Builder::new()
             .stack_size(STACK)
             .spawn(move || {
+                let peer = match peer::identify(&stream) {
+                    Ok(p) if p.uid == peer::own_uid() && admitted(&p) => p,
+                    Ok(p) => {
+                        eprintln!(
+                            "havend: refused peer uid {} pid {:?} ({})",
+                            p.uid,
+                            p.pid,
+                            p.app_key()
+                        );
+                        return;
+                    }
+                    Err(e) => {
+                        eprintln!("havend: peer identity: {e}");
+                        return;
+                    }
+                };
                 if let Err(e) = handle(stream, peer, st) {
                     eprintln!("havend: connection: {e}");
                 }
@@ -89,8 +96,6 @@ pub fn serve(listener: UnixListener, st: Shared) -> std::io::Result<()> {
     }
     Ok(())
 }
-
-type Writer = Arc<Mutex<BufWriter<UnixStream>>>;
 
 struct Session {
     name: Option<String>,
@@ -104,6 +109,7 @@ fn send(w: &Writer, msg: &str) -> std::io::Result<()> {
 }
 
 fn handle(stream: UnixStream, peer: Peer, st: Shared) -> std::io::Result<()> {
+    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut r = BufReader::new(stream.try_clone()?);
     let mut s = Session {
         name: None,
@@ -188,22 +194,32 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
         method::GRANTS_DECIDE => {
             haven_only(s)?;
             let p = params(proto::GrantsDecideParams::from_json(p))?;
-            let found = st
+            // The state lock is released at the end of this statement; waiting
+            // apps are notified after that, so a slow app cannot stall Haven.
+            let waiters = st
                 .lock()
                 .unwrap()
                 .decide(&p.request_id, p.allow)
-                .map_err(io_err)?;
-            if !found {
-                return Err(bad("unknown request_id"));
+                .map_err(io_err)?
+                .ok_or_else(|| bad("unknown request_id"))?;
+            let note = rpc::notification(
+                notification::GRANTS_DECIDED,
+                proto::GrantsDecidedParams {
+                    request_id: p.request_id,
+                    allowed: p.allow,
+                }
+                .to_json(),
+            );
+            for w in waiters {
+                // The app may be gone; that's fine, the grant is stored.
+                let _ = send(&w, &note);
             }
             Ok(Value::obj([("decided", Value::Bool(true))]))
         }
         method::GRANTS_REVOKE => {
             haven_only(s)?;
             let p = params(proto::GrantsRevokeParams::from_json(p))?;
-            let mut g = st.lock().unwrap();
-            let revoked = g.grants.revoke(&p.app);
-            g.save_grants().map_err(io_err)?;
+            let revoked = st.lock().unwrap().revoke(&p.app).map_err(io_err)?;
             Ok(Value::obj([("revoked", Value::Bool(revoked))]))
         }
         method::CONFIG_GET => {
@@ -372,27 +388,8 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
             )
         }
         Decision::Ask => {
-            let w = s.w.clone();
-            let id_cell: Arc<Mutex<String>> = Arc::default();
-            let id_for_notify = id_cell.clone();
-            let id = g.add_pending(
-                &s.app,
-                name,
-                ask.clone(),
-                Box::new(move |allowed| {
-                    let params = proto::GrantsDecidedParams {
-                        request_id: id_for_notify.lock().unwrap().clone(),
-                        allowed,
-                    };
-                    // The app may be gone; that's fine, the grant is stored.
-                    let _ = send(
-                        &w,
-                        &rpc::notification(notification::GRANTS_DECIDED, params.to_json()),
-                    );
-                }),
-            );
-            *id_cell.lock().unwrap() = id.clone();
-            // TODO(phase 2, macOS): show the AppKit consent sheet here.
+            let id = g.add_pending(&s.app, name, ask.clone(), &s.w);
+            // TODO(tray app): show the consent prompt here.
             eprintln!(
                 "havend: consent needed: {name} ({}) asks {}; request {id}",
                 s.app,
@@ -428,10 +425,10 @@ fn grants_list(s: &Session, st: &Shared) -> Value {
             denied_at: a.denied_at as i64,
         })
         .collect();
-    let mut pending: Vec<_> = g.pending.iter().collect();
-    pending.sort_by(|a, b| a.0.cmp(b.0));
-    let pending = pending
-        .into_iter()
+    // Kept in creation order: r2 before r10.
+    let pending = g
+        .pending
+        .iter()
         .map(|(id, p)| proto::GrantsListResultHavenPendingItem {
             request_id: id.clone(),
             app: p.app.clone(),

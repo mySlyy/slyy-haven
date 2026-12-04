@@ -8,7 +8,7 @@ edition = "2021"
 license = "UNLICENSED"
 publish = false
 
-# Size is a requirement (plan: <= 1.25 MB installed per arch).
+# Size is a requirement: <= 1 MB installed per arch (soft cap; CI fails above 1.1 MB).
 # Stable Rust only: no build-std, no nightly flags.
 [profile.release]
 opt-level = "z"

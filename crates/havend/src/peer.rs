@@ -8,6 +8,7 @@
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone)]
 pub struct Peer {
@@ -32,22 +33,57 @@ impl Peer {
         }
     }
 
-    /// True if the peer is this very executable (Haven's own CLI / UI).
-    /// Only such peers may decide grants.
+    /// True if the peer is Haven itself (CLI / tray app): only Haven may
+    /// decide grants or change config.
+    ///
+    /// macOS release builds with a Team ID trust only a verified signature with
+    /// one of Haven's own code identifiers. Elsewhere (Linux, development
+    /// builds) it is the same executable as the daemon, which any process of
+    /// the same user can start: that boundary is pending decision P24.
     pub fn is_haven(&self) -> bool {
-        let me = std::env::current_exe().and_then(std::fs::canonicalize).ok();
-        let them = self
-            .exe
-            .as_ref()
-            .and_then(|p| std::fs::canonicalize(p).ok());
-        me.is_some() && me == them && (cfg!(not(target_os = "macos")) || self.signature_ok_or_dev())
+        if cfg!(target_os = "macos") && !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
+            return self.signature_verified
+                && self
+                    .bundle
+                    .as_deref()
+                    .is_some_and(|b| HAVEN_IDENTIFIERS.contains(&b));
+        }
+        match (own_exe(), &self.exe) {
+            (Some(me), Some(them)) => me == them,
+            _ => false,
+        }
     }
+}
 
-    /// Release builds with a Team ID require a verified signature; debug
-    /// builds (tests, development) accept Haven's own unsigned binary.
-    fn signature_ok_or_dev(&self) -> bool {
-        self.signature_verified || crate::paths::TEAM_ID_UNSET || cfg!(debug_assertions)
+/// Code-signing identifiers of Haven's own binaries: the daemon/CLI and the
+/// tray app.
+pub const HAVEN_IDENTIFIERS: &[&str] = &["ai.slyy.havend", "ai.slyy.haven"];
+
+/// Linux shows a replaced or deleted binary as "<path> (deleted)"; after an
+/// update the running process still is that program, so drop the marker.
+fn strip_deleted(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(s) => PathBuf::from(s),
+        None => p,
     }
+}
+
+/// The daemon's own resolved path, worked out once at start (call `init`)
+/// so that an update replacing the binary on disk changes nothing.
+fn own_exe() -> Option<&'static PathBuf> {
+    static OWN: OnceLock<Option<PathBuf>> = OnceLock::new();
+    OWN.get_or_init(|| {
+        std::env::current_exe()
+            .and_then(std::fs::canonicalize)
+            .ok()
+            .map(strip_deleted)
+    })
+    .as_ref()
+}
+
+/// Resolve the daemon's own identity before serving.
+pub fn init() {
+    let _ = own_exe();
 }
 
 pub fn own_uid() -> u32 {
@@ -70,7 +106,9 @@ pub fn identify(s: &UnixStream) -> std::io::Result<Peer> {
     if rc != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let exe = std::fs::read_link(format!("/proc/{}/exe", cred.pid)).ok();
+    let exe = std::fs::read_link(format!("/proc/{}/exe", cred.pid))
+        .ok()
+        .map(strip_deleted);
     Ok(Peer {
         uid: cred.uid,
         pid: Some(cred.pid),
@@ -311,6 +349,18 @@ mod tests {
         assert_eq!(
             p.app_key(),
             "exe:/Applications/Slyy Mailr.app/Contents/MacOS/Slyy Mailr"
+        );
+    }
+
+    #[test]
+    fn deleted_marker_is_dropped() {
+        assert_eq!(
+            strip_deleted("/usr/bin/havend (deleted)".into()),
+            PathBuf::from("/usr/bin/havend")
+        );
+        assert_eq!(
+            strip_deleted("/usr/bin/havend".into()),
+            PathBuf::from("/usr/bin/havend")
         );
     }
 }

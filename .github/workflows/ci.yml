@@ -5,10 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *" # nightly: long fuzz runs
 
 env:
   CARGO_TERM_COLOR: always
-  # Phase-1 budget for the daemon binary (bytes). Tightened per phase; see README.
+  # Current gate for the daemon binary (bytes). Tightened per phase; see README.
   HAVEND_LIMIT_LINUX: "524288"   # 512 KB
   HAVEND_LIMIT_MACOS: "524288"   # 512 KB
 
@@ -32,24 +34,33 @@ jobs:
             --out crates/haven-core/src/proto.rs --label contracts/haven/v1/haven.schema.json
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # macOS-only code (Security.framework, audit token) is linted here too.
+      - run: rustup target add aarch64-apple-darwin
+      - run: cargo clippy -p havend --all-targets --target aarch64-apple-darwin -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release
       - run: scripts/size-check.sh target/release/havend "$HAVEND_LIMIT_LINUX"
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check bans licenses
+          command: check advisories bans licenses
 
   fuzz:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly # fuzzing only; shipped builds stay on stable
-      - run: cargo install cargo-fuzz --locked
-      - run: cd fuzz && cargo fuzz run json -- -max_total_time=120
-      - run: cd fuzz && cargo fuzz run rpc -- -max_total_time=120
-      - run: cd fuzz && cargo fuzz run http -- -max_total_time=120
-      - run: cd fuzz && cargo fuzz run sse -- -max_total_time=120
-      - run: cd fuzz && cargo fuzz run grants -- -max_total_time=120
+      - uses: taiki-e/install-action@v2 # prebuilt, instead of compiling cargo-fuzz each run
+        with:
+          tool: cargo-fuzz
+      - name: Fuzz (30 s per target on push/PR, 10 min nightly)
+        env:
+          SECS: ${{ github.event_name == 'schedule' && '600' || '30' }}
+        run: |
+          set -euo pipefail
+          cd fuzz
+          for t in json rpc http sse grants; do
+            cargo fuzz run "$t" -- -max_total_time="$SECS"
+          done
 
   macos:
     # Same routing as slyy-desktop: repo/org variable SLYY_MACOS_RUNNER points at the
