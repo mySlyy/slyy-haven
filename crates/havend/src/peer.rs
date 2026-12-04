@@ -39,7 +39,7 @@ impl Peer {
     /// macOS release builds with a Team ID trust only a verified signature with
     /// one of Haven's own code identifiers. Elsewhere (Linux, development
     /// builds) it is the same executable as the daemon, which any process of
-    /// the same user can start: that boundary is pending decision P24.
+    /// the same user can start: an accepted boundary (decision P24).
     pub fn is_haven(&self) -> bool {
         if cfg!(target_os = "macos") && !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
             return self.signature_verified

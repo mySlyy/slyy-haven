@@ -35,7 +35,7 @@ own MCP auth.
 | `models/list` | any | classes and whether this app may use them |
 | `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` with `data.retry_after` during 24 h after a denial; result arrives as `grants/decided` notification |
 | `grants/list` | any / Haven | own grant; Haven's own UI/CLI sees all apps and pending requests |
-| `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | macOS release: verified signature with a Haven identifier (`ai.slyy.havend`, `ai.slyy.haven`); elsewhere the daemon's own executable, which any process of the same user can start (open decision P24) |
+| `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | macOS release: verified signature with a Haven identifier (`ai.slyy.havend`, `ai.slyy.haven`); elsewhere the daemon's own executable, which any process of the same user can start: an accepted boundary on Linux (decision P24, 2026-12-04) |
 | `chat/stream` | granted apps | `class` defaults to `smart` when omitted; forwards to Slyyd in phase 3 (RACP `completion/stream`, hub spec 001) |
 | `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; always `false` until phase 3 |
 | `assist/run`, `assist/cancel`, `assist/confirm`; `app_tools/call` (Haven → app) | granted apps (`agent`) | haven.v1.1 (hub ADR 0008): types generated, not served yet, so `-32601` and no `assist` capability until phase 3 |
