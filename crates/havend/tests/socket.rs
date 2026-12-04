@@ -283,3 +283,87 @@ fn grants_survive_restart() {
         "{doc}"
     );
 }
+
+/// CRIE E1: an app that stops reading its replies must not freeze Haven.
+/// Before the fix, deciding its request held the state lock while blocked on
+/// that app's socket, and every other call (even `status`) hung.
+#[test]
+fn stalled_app_does_not_freeze_haven() {
+    let d = Daemon::start("stall");
+    let mut a = d.app();
+    a.init();
+    assert!(a
+        .call("grants/request", r#"{"classes":["fast"]}"#)
+        .contains(r#""request_id":"r1""#));
+    // Flood requests without reading replies until the socket buffers are full.
+    let msg = b"{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"grants/request\",\"params\":{\"classes\":[\"fast\"]}}\n";
+    a.s.set_write_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let mut sent = 0;
+    while sent < 20_000 && a.s.write_all(msg).is_ok() {
+        sent += 1;
+    }
+    let sock = d.sock.clone();
+    let data = d.data.clone();
+    let approve = std::thread::spawn(move || {
+        Command::new(env!("CARGO_BIN_EXE_havend"))
+            .args(["grants", "approve", "r1"])
+            .env("HAVEN_SOCKET", &sock)
+            .env("HAVEN_DATA_DIR", &data)
+            .output()
+            .unwrap()
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    // `status` must answer while the app is stalled; a hang fails after 2 s.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let sock = d.sock.clone();
+    let data = d.data.clone();
+    std::thread::spawn(move || {
+        let out = Command::new(env!("CARGO_BIN_EXE_havend"))
+            .arg("status")
+            .env("HAVEN_SOCKET", &sock)
+            .env("HAVEN_DATA_DIR", &data)
+            .output()
+            .unwrap();
+        let _ = tx.send(out.status.success());
+    });
+    let ok = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("status hung while an app was stalled");
+    assert!(ok);
+    assert!(approve.join().unwrap().status.success());
+    drop(a);
+}
+
+/// CRIE E2: an app that disconnects with an open consent request must not keep
+/// its connection (file descriptor) alive in the daemon.
+#[cfg(target_os = "linux")]
+#[test]
+fn closed_apps_do_not_leak_connections() {
+    let d = Daemon::start("leak");
+    let fds = || {
+        std::fs::read_dir(format!("/proc/{}/fd", d.child.id()))
+            .unwrap()
+            .count()
+    };
+    // Warm up: one full connection so lazily opened files are counted.
+    let (ok, _) = d.cli(&["status"]);
+    assert!(ok);
+    let before = fds();
+    for _ in 0..50 {
+        let mut a = d.app();
+        a.init();
+        a.call("grants/request", r#"{"classes":["vision"]}"#);
+    }
+    let t = Instant::now();
+    while fds() > before + 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        fds() <= before + 2,
+        "{} fds after 50 closed apps, {before} before",
+        fds()
+    );
+    let (_, list) = d.cli(&["grants", "list"]);
+    assert_eq!(list.matches(r#""request_id":"#).count(), 1, "{list}");
+}

@@ -73,6 +73,7 @@ fn main() -> ExitCode {
 }
 
 fn serve() -> ExitCode {
+    peer::init();
     let st = match state::State::load(paths::data_dir()) {
         Ok(s) => Arc::new(Mutex::new(s)),
         Err(e) => {

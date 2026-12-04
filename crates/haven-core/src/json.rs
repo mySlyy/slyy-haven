@@ -1,6 +1,6 @@
 //! Minimal JSON codec. No serde: small binary, strict limits.
 //!
-//! Untrusted input crosses this parser (apps on the socket, provider
+//! Untrusted input crosses this parser (apps on the socket, Slyyd
 //! responses), so it enforces a nesting depth limit and rejects anything
 //! that is not RFC 8259 JSON.
 
@@ -8,6 +8,9 @@ use std::fmt::Write as _;
 
 /// Maximum nesting depth accepted by the parser.
 pub const MAX_DEPTH: usize = 64;
+/// Maximum members of one object. The duplicate-key check is linear per key,
+/// so this also bounds parse time (CRIE E3: 200k keys took 71 s uncapped).
+pub const MAX_OBJECT_MEMBERS: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -217,6 +220,9 @@ impl<'a> Parser<'a> {
                     if self.b.get(self.i) != Some(&b'"') {
                         return Err(self.err("expected key"));
                     }
+                    if m.len() == MAX_OBJECT_MEMBERS {
+                        return Err(self.err("too many object members"));
+                    }
                     let k = self.string()?;
                     if m.iter().any(|(x, _)| *x == k) {
                         return Err(self.err("duplicate key"));
@@ -392,6 +398,21 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "accepted {bad:?}");
         }
+    }
+
+    #[test]
+    fn object_member_limit() {
+        let obj = |n: usize| {
+            let body: Vec<String> = (0..n).map(|i| format!("\"k{i}\":0")).collect();
+            format!("{{{}}}", body.join(","))
+        };
+        assert!(parse(&obj(MAX_OBJECT_MEMBERS)).is_ok());
+        let t = std::time::Instant::now();
+        assert!(parse(&obj(200_000)).is_err());
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(1),
+            "cap must stop early"
+        );
     }
 
     #[test]
