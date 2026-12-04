@@ -7,8 +7,6 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Long-lived connection to Slyyd; phase 3 replaces this with RACP keepalive.
-const READ_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub enum Conn {
     Tls(Box<Tls>),
@@ -39,12 +37,12 @@ impl Write for Conn {
     }
 }
 
-fn tcp(host: &str, port: u16) -> io::Result<TcpStream> {
+fn tcp(host: &str, port: u16, read_timeout: Duration) -> io::Result<TcpStream> {
     let mut last = io::Error::new(io::ErrorKind::NotFound, format!("cannot resolve {host}"));
     for addr in (host, port).to_socket_addrs()? {
         match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
             Ok(s) => {
-                s.set_read_timeout(Some(READ_TIMEOUT))?;
+                s.set_read_timeout(Some(read_timeout))?;
                 s.set_write_timeout(Some(CONNECT_TIMEOUT * 3))?;
                 s.set_nodelay(true)?;
                 return Ok(s);
@@ -77,8 +75,8 @@ fn no_proxy(host: &str) -> bool {
         })
 }
 
-fn proxy_for(url: &Url) -> Option<Url> {
-    if !url.https || no_proxy(&url.host) {
+fn proxy_for(host: &str) -> Option<Url> {
+    if no_proxy(host) {
         return None;
     }
     let p = std::env::var("HTTPS_PROXY")
@@ -88,22 +86,25 @@ fn proxy_for(url: &Url) -> Option<Url> {
     (!p.https).then_some(p) // CONNECT over a plain-HTTP proxy only
 }
 
-pub fn connect(url: &Url) -> io::Result<Conn> {
-    if !url.https {
-        // Plain HTTP only for loopback (local development of Slyyd).
-        if !matches!(url.host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+/// Connect to `host:port`: TLS (through an HTTPS proxy when one applies), or
+/// plain TCP to loopback only. `read_timeout` bounds the TLS handshake and
+/// every later read: short for checks, long for the Slyyd connection.
+pub fn connect(host: &str, port: u16, tls: bool, read_timeout: Duration) -> io::Result<Conn> {
+    if !tls {
+        // Plain TCP only for loopback (local development of Slyyd).
+        if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "plain HTTP only allowed to localhost",
             ));
         }
-        return Ok(Conn::Plain(tcp(&url.host, url.port)?));
+        return Ok(Conn::Plain(tcp(host, port, read_timeout)?));
     }
-    let sock = match proxy_for(url) {
-        None => tcp(&url.host, url.port)?,
+    let sock = match proxy_for(host) {
+        None => tcp(host, port, read_timeout)?,
         Some(p) => {
-            let mut s = tcp(&p.host, p.port)?;
-            let target = format!("{}:{}", url.host, url.port);
+            let mut s = tcp(&p.host, p.port, read_timeout)?;
+            let target = format!("{host}:{port}");
             write!(s, "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n")?;
             // Read the reply head byte by byte so no TLS bytes are buffered away.
             let mut head = Vec::new();
@@ -124,7 +125,7 @@ pub fn connect(url: &Url) -> io::Result<Conn> {
             s
         }
     };
-    Ok(Conn::Tls(Box::new(Tls::connect(sock, &url.host)?)))
+    Ok(Conn::Tls(Box::new(Tls::connect(sock, host)?)))
 }
 
 #[cfg(test)]

@@ -30,6 +30,16 @@ pub struct Error {
 }
 
 impl Value {
+    /// Move a member out of an object (order of the rest is not kept).
+    pub fn take(&mut self, key: &str) -> Option<Value> {
+        match self {
+            Value::Obj(m) => {
+                let i = m.iter().position(|(k, _)| k == key)?;
+                Some(m.swap_remove(i).1)
+            }
+            _ => None,
+        }
+    }
     pub fn get(&self, key: &str) -> Option<&Value> {
         match self {
             Value::Obj(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v),

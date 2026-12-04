@@ -19,7 +19,7 @@ own MCP auth.
 
 | Done | Not yet |
 | --- | --- |
-| JSON codec, JSON-RPC 2.0, HTTP/1.1, SSE — dependency-free, fuzzed | Slyyd conduit (phase 3; API owned by the Slyyd team) |
+| JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | Slyyd conduit (phase 3; API owned by the Slyyd team) |
 | Socket server, thread per connection, socket mode 0600, same-uid check | AppKit consent sheet + settings (consent via CLI for now) |
 | App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | Usage view, launchd agent, self-update |
 | Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
@@ -35,8 +35,8 @@ own MCP auth.
 | `models/list` | any | classes and whether this app may use them |
 | `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` with `data.retry_after` during 24 h after a denial; result arrives as `grants/decided` notification |
 | `grants/list` | any / Haven | own grant; Haven's own UI/CLI sees all apps and pending requests |
-| `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | caller must be the Haven executable itself |
-| `chat/stream` | granted apps | forwards to Slyyd in phase 3 (RACP `completion/stream`, hub spec 001) |
+| `grants/decide`, `grants/revoke`, `config/get`, `config/set` | Haven only | macOS release: verified signature with a Haven identifier (`ai.slyy.havend`, `ai.slyy.haven`); elsewhere the daemon's own executable, which any process of the same user can start (open decision P24) |
+| `chat/stream` | granted apps | `class` defaults to `smart` when omitted; forwards to Slyyd in phase 3 (RACP `completion/stream`, hub spec 001) |
 | `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; always `false` until phase 3 |
 | `assist/run`, `assist/cancel`, `assist/confirm`; `app_tools/call` (Haven → app) | granted apps (`agent`) | haven.v1.1 (hub ADR 0008): types generated, not served yet, so `-32601` and no `assist` capability until phase 3 |
 
@@ -76,7 +76,7 @@ is part of the size budget; do not change it without a size note.
 | macOS arm64 | measured in CI | |
 
 The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
-is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP/SSE,
+is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP,
 TLS glue, identity, grants). Plan target: ~840 KB installed incl. the tray app (soft cap 1 MB); gate today 512 KB.
 
 CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`).
@@ -84,10 +84,10 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 ## Layout
 
-- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1, SSE, grants, generated haven.v1 types (`proto`); dependency-free, fuzzed
+- `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1 head and request writer, grants, generated haven.v1 types (`proto`); dependency-free, fuzzed
 - `contracts/` — vendored hub schema + `hub_ref`
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS
-- `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `sse`, `grants`); nightly only for fuzzing
+- `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`); nightly only for fuzzing
 - `scripts/size-check.sh` — byte budget gate
 
 ## Release signing (macOS)

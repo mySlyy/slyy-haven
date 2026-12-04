@@ -1,12 +1,21 @@
 //! Minimal HTTP/1.1 client pieces: URL split, request writer, response head
-//! parser and body readers (Content-Length, chunked, until-close).
-//! Transport-agnostic: works over any `Read + Write` (TLS or plain).
+//! parser. Used for the proxy CONNECT today and, in phase 3, for the
+//! WebSocket upgrade of the RACP connection (no HTTP bodies are read).
+//! Transport-agnostic: works over any `Write` / `BufRead` (TLS or plain).
 //! Responses come from the network, so every size is capped.
 
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 
 pub const MAX_HEAD: usize = 64 * 1024;
-const MAX_CHUNK_LINE: usize = 1024;
+
+/// Host names Haven connects to: letters, digits, `.`, `-`, or an IPv6
+/// literal in brackets; at most 253 bytes. Shared by URLs and the Slyyd setting.
+pub fn valid_host(h: &str) -> bool {
+    !h.is_empty()
+        && h.len() <= 253
+        && h.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".-[]:".contains(&c))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url {
@@ -35,11 +44,7 @@ impl Url {
             Some((h, p)) if !h.ends_with(']') || h.starts_with('[') => (h, p.parse().ok()?),
             _ => (authority, if https { 443 } else { 80 }),
         };
-        if host.is_empty()
-            || !host
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b".-[]:".contains(&c))
-        {
+        if !valid_host(host) {
             return None;
         }
         Some(Url {
@@ -65,7 +70,9 @@ fn header_safe(s: &str) -> bool {
     !s.bytes().any(|c| c == b'\r' || c == b'\n' || c == 0)
 }
 
-/// Write a request. `headers` must not contain Host, Content-Length or Connection.
+/// Write a request. `headers` must not contain Host or Content-Length. Without
+/// a `Connection` header the request asks for `Connection: close`; the
+/// WebSocket upgrade passes its own (`Connection: Upgrade`).
 pub fn write_request<W: Write>(
     w: &mut W,
     method: &str,
@@ -82,10 +89,12 @@ pub fn write_request<W: Write>(
         url.path,
         url.host_header()
     );
+    let mut connection = false;
     for (k, v) in headers {
         if !header_safe(k) || !header_safe(v) || k.contains(':') {
             return Err(bad("bad header"));
         }
+        connection |= k.eq_ignore_ascii_case("connection");
         head.push_str(k);
         head.push_str(": ");
         head.push_str(v);
@@ -94,7 +103,10 @@ pub fn write_request<W: Write>(
     if !body.is_empty() || method == "POST" || method == "PUT" {
         head.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
-    head.push_str("Connection: close\r\n\r\n");
+    if !connection {
+        head.push_str("Connection: close\r\n");
+    }
+    head.push_str("\r\n");
     w.write_all(head.as_bytes())?;
     w.write_all(body)?;
     w.flush()
@@ -138,7 +150,7 @@ fn read_line_capped<R: BufRead>(r: &mut R, out: &mut Vec<u8>, cap: usize) -> io:
     }
 }
 
-/// Read status line and headers. Skips 1xx interim responses.
+/// Read status line and headers. Skips 1xx interim responses except 101.
 pub fn read_head<R: BufRead>(r: &mut R) -> io::Result<Head> {
     let bad = |m| io::Error::new(io::ErrorKind::InvalidData, m);
     loop {
@@ -178,131 +190,12 @@ pub fn read_head<R: BufRead>(r: &mut R) -> io::Result<Head> {
             let (k, v) = l.split_once(':').ok_or_else(|| bad("bad header"))?;
             headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
         }
-        if (100..200).contains(&status) {
+        // Interim replies (100 Continue, 103 Early Hints) are skipped; 101
+        // Switching Protocols is final: it answers the WebSocket upgrade.
+        if (100..200).contains(&status) && status != 101 {
             continue;
         }
         return Ok(Head { status, headers });
-    }
-}
-
-/// Body reader chosen from the response head.
-pub enum Body<R> {
-    Length(R, u64),
-    Chunked(R, ChunkState),
-    Close(R),
-}
-
-pub struct ChunkState {
-    remaining: u64,
-    done: bool,
-}
-
-impl<R: BufRead> Body<R> {
-    pub fn new(r: R, head: &Head) -> io::Result<Body<R>> {
-        if head
-            .header("transfer-encoding")
-            .is_some_and(|v| v.eq_ignore_ascii_case("chunked"))
-        {
-            Ok(Body::Chunked(
-                r,
-                ChunkState {
-                    remaining: 0,
-                    done: false,
-                },
-            ))
-        } else if let Some(l) = head.header("content-length") {
-            let n = l
-                .parse()
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bad content-length"))?;
-            Ok(Body::Length(r, n))
-        } else {
-            Ok(Body::Close(r))
-        }
-    }
-
-    /// Read the whole body, failing past `cap` bytes.
-    pub fn read_capped(&mut self, cap: usize) -> io::Result<Vec<u8>> {
-        let mut out = Vec::new();
-        let mut buf = [0u8; 8192];
-        loop {
-            let n = self.read(&mut buf)?;
-            if n == 0 {
-                return Ok(out);
-            }
-            if out.len() + n > cap {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "body too large"));
-            }
-            out.extend_from_slice(&buf[..n]);
-        }
-    }
-}
-
-impl<R: BufRead> Read for Body<R> {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        match self {
-            Body::Close(r) => r.read(out),
-            Body::Length(r, left) => {
-                if *left == 0 || out.is_empty() {
-                    return Ok(0);
-                }
-                let want = (*left).min(out.len() as u64) as usize;
-                let n = r.read(&mut out[..want])?;
-                if n == 0 {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "short body"));
-                }
-                *left -= n as u64;
-                Ok(n)
-            }
-            Body::Chunked(r, st) => {
-                if st.done || out.is_empty() {
-                    return Ok(0);
-                }
-                if st.remaining == 0 {
-                    let mut line = Vec::new();
-                    if read_line_capped(r, &mut line, MAX_CHUNK_LINE)? == 0 {
-                        return Err(io::Error::new(
-                            io::ErrorKind::UnexpectedEof,
-                            "eof in chunk size",
-                        ));
-                    }
-                    let s = std::str::from_utf8(&line).unwrap_or("");
-                    let size = s.trim_end().split(';').next().unwrap_or("").trim();
-                    let size = u64::from_str_radix(size, 16).map_err(|_| {
-                        io::Error::new(io::ErrorKind::InvalidData, "bad chunk size")
-                    })?;
-                    if size == 0 {
-                        // Trailers until empty line.
-                        loop {
-                            line.clear();
-                            let n = read_line_capped(r, &mut line, MAX_HEAD)?;
-                            if n == 0 || line == b"\r\n" || line == b"\n" {
-                                break;
-                            }
-                        }
-                        st.done = true;
-                        return Ok(0);
-                    }
-                    st.remaining = size;
-                }
-                let want = st.remaining.min(out.len() as u64) as usize;
-                let n = r.read(&mut out[..want])?;
-                if n == 0 {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "eof in chunk"));
-                }
-                st.remaining -= n as u64;
-                if st.remaining == 0 {
-                    let mut crlf = Vec::new();
-                    read_line_capped(r, &mut crlf, 2)?;
-                    if crlf != b"\r\n" && crlf != b"\n" {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "missing chunk CRLF",
-                        ));
-                    }
-                }
-                Ok(n)
-            }
-        }
     }
 }
 
@@ -343,37 +236,46 @@ mod tests {
     }
 
     #[test]
-    fn chunked_body() {
-        let raw = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: b\r\n\r\n5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\nT: x\r\n\r\n";
-        let mut r = BufReader::new(Cursor::new(raw.to_vec()));
-        let head = read_head(&mut r).unwrap();
-        assert_eq!(head.status, 200);
-        assert_eq!(head.header("x-a"), Some("b"));
-        let body = Body::new(r, &head).unwrap().read_capped(100).unwrap();
-        assert_eq!(body, b"hello world");
+    fn upgrade_keeps_callers_connection_header() {
+        let u = Url::parse("https://dart.example.com/racp").unwrap();
+        let mut out = Vec::new();
+        write_request(
+            &mut out,
+            "GET",
+            &u,
+            &[("Connection", "Upgrade"), ("Upgrade", "websocket")],
+            b"",
+        )
+        .unwrap();
+        let s = String::from_utf8(out).unwrap();
+        assert!(s.contains("Connection: Upgrade\r\n"));
+        assert!(!s.contains("Connection: close"));
+        assert!(s.ends_with("\r\n\r\n"));
     }
 
     #[test]
-    fn length_body_and_caps() {
-        let raw = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 4\r\n\r\nnopeEXTRA";
+    fn head_parsing_and_caps() {
+        let raw = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nX-A: b\r\n\r\nframes";
         let mut r = BufReader::new(Cursor::new(raw.to_vec()));
         let head = read_head(&mut r).unwrap();
-        assert_eq!(head.status, 401);
-        assert_eq!(
-            Body::new(r, &head).unwrap().read_capped(100).unwrap(),
-            b"nope"
-        );
-
-        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
-        let mut r = BufReader::new(Cursor::new(raw.to_vec()));
-        let head = read_head(&mut r).unwrap();
-        assert!(Body::new(r, &head).unwrap().read_capped(5).is_err());
+        assert_eq!(head.status, 101);
+        assert_eq!(head.header("x-a"), Some("b"));
+        assert_eq!(head.header("upgrade"), Some("websocket"));
 
         let big = format!("HTTP/1.1 200 OK\r\nX: {}\r\n\r\n", "a".repeat(MAX_HEAD));
         assert!(read_head(&mut BufReader::new(Cursor::new(big.into_bytes()))).is_err());
-        let short = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc";
-        let mut r = BufReader::new(Cursor::new(short.to_vec()));
-        let head = read_head(&mut r).unwrap();
-        assert!(Body::new(r, &head).unwrap().read_capped(100).is_err());
+        assert!(read_head(&mut BufReader::new(Cursor::new(
+            b"SSH-2.0\r\n\r\n".to_vec()
+        )))
+        .is_err());
+    }
+
+    #[test]
+    fn hosts() {
+        assert!(valid_host("dart.example.com"));
+        assert!(valid_host("[::1]"));
+        assert!(!valid_host(""));
+        assert!(!valid_host("bad host"));
+        assert!(!valid_host(&"a".repeat(254)));
     }
 }

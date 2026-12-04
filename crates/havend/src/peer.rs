@@ -310,12 +310,9 @@ mod mac {
             let info = Cf(info);
             let team = to_string(CFDictionaryGetValue(info.0, kSecCodeInfoTeamIdentifier));
             let bundle = to_string(CFDictionaryGetValue(info.0, kSecCodeInfoIdentifier));
-            let verified = if crate::paths::TEAM_ID_UNSET {
-                false
-            } else {
+            let verified = if let Some(team_id) = crate::paths::TEAM_ID {
                 let req_text = format!(
-                    "anchor apple generic and certificate leaf[subject.OU] = \"{}\"",
-                    crate::paths::TEAM_ID
+                    "anchor apple generic and certificate leaf[subject.OU] = \"{team_id}\""
                 );
                 let text = cfstr(&req_text);
                 let mut req: CFTypeRef = std::ptr::null();
@@ -323,6 +320,8 @@ mod mac {
                     let req = Cf(req);
                     SecCodeCheckValidity(code.0, K_SEC_CS_DEFAULT_FLAGS, req.0) == 0
                 }
+            } else {
+                false
             };
             Some((team, bundle, verified))
         }

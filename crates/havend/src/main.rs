@@ -10,7 +10,6 @@ mod server;
 mod state;
 mod tls;
 
-use haven_core::http::Url;
 use haven_core::json::{self, Value};
 use haven_core::rpc;
 use std::io::{BufReader, BufWriter};
@@ -118,6 +117,16 @@ impl Client {
         let path = paths::socket_path();
         let s = UnixStream::connect(&path)
             .map_err(|e| format!("not running ({}: {e})", path.display()))?;
+        // Only talk to a daemon of this user: a socket another user created
+        // first must not receive our approvals or config.
+        let server = peer::identify(&s).map_err(|e| e.to_string())?;
+        if server.uid != peer::own_uid() {
+            return Err(format!(
+                "{} belongs to another user (uid {})",
+                path.display(),
+                server.uid
+            ));
+        }
         let r = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
         let mut c = Client {
             r,
@@ -178,15 +187,10 @@ fn doctor() -> Result<(), String> {
     match &st.slyyd {
         None => println!("slyyd: not configured (haven config slyyd <host:port>)"),
         Some(s) => {
-            let url = Url {
-                https: true,
-                host: s.host.clone(),
-                port: s.port,
-                path: "/".into(),
-            };
-            match net::connect(&url) {
-                Ok(_) => println!("slyyd: {}:{} reachable, TLS ok", s.host, s.port),
-                Err(e) => println!("slyyd: {}:{} not reachable: {e}", s.host, s.port),
+            // Short timeout: a silent endpoint must not hang doctor.
+            match net::connect(&s.host, s.port, true, std::time::Duration::from_secs(10)) {
+                Ok(_) => println!("slyyd: {s} reachable, TLS ok"),
+                Err(e) => println!("slyyd: {s} not reachable: {e}"),
             }
         }
     }

@@ -44,7 +44,7 @@ impl RpcError {
 
 /// Parse one message. On failure returns the error response to send back.
 pub fn parse_request(line: &str) -> Result<Request, (Value, RpcError)> {
-    let v =
+    let mut v =
         json::parse(line).map_err(|e| (Value::Null, RpcError::new(code::PARSE_ERROR, e.msg)))?;
     let id = match v.get("id") {
         None => None,
@@ -67,9 +67,10 @@ pub fn parse_request(line: &str) -> Result<Request, (Value, RpcError)> {
             ))
         }
     };
-    let params = match v.get("params") {
+    // Moved out, not copied: params can be megabytes of chat history.
+    let params = match v.take("params") {
         None => Value::Obj(Vec::new()),
-        Some(p @ (Value::Obj(_) | Value::Arr(_))) => p.clone(),
+        Some(p @ (Value::Obj(_) | Value::Arr(_))) => p,
         Some(_) => {
             return Err((
                 reply_id,
