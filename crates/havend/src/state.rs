@@ -50,15 +50,16 @@ impl Slyyd {
     pub fn parse(s: &str) -> Option<Slyyd> {
         let (host, port) = s.trim().rsplit_once(':')?;
         let port: u16 = port.parse().ok().filter(|p| *p != 0)?;
-        let ok = !host.is_empty()
-            && host.len() <= 253
-            && host
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-');
-        ok.then(|| Slyyd {
+        haven_core::http::valid_host(host).then(|| Slyyd {
             host: host.to_ascii_lowercase(),
             port,
         })
+    }
+}
+
+impl std::fmt::Display for Slyyd {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.host, self.port)
     }
 }
 
@@ -99,13 +100,25 @@ impl State {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Store::default(),
             Err(e) => return Err(e),
         };
+        // A damaged config.json stops the daemon just like a damaged
+        // grants.json: silently dropping it would hide a broken setup.
         let slyyd = match std::fs::read_to_string(dir.join("config.json")) {
-            Ok(s) => json::parse(&s).ok().and_then(|v| {
-                v.get("slyyd")
-                    .and_then(Value::as_str)
-                    .and_then(Slyyd::parse)
-            }),
-            Err(_) => None,
+            Ok(s) => {
+                let bad = |m: &str| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("config.json: {m}"))
+                };
+                let v = json::parse(&s).map_err(|_| bad("not JSON"))?;
+                match v.get("slyyd") {
+                    None | Some(Value::Null) => None,
+                    Some(x) => Some(
+                        x.as_str()
+                            .and_then(Slyyd::parse)
+                            .ok_or_else(|| bad("slyyd must be host:port"))?,
+                    ),
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
         };
         Ok(State {
             dir,
@@ -131,7 +144,7 @@ impl State {
 
     pub fn set_slyyd(&mut self, s: Option<Slyyd>) -> io::Result<()> {
         let v = match &s {
-            Some(s) => Value::str(format!("{}:{}", s.host, s.port)),
+            Some(s) => Value::str(s.to_string()),
             None => Value::Null,
         };
         write_atomic(
@@ -223,6 +236,10 @@ mod tests {
         assert!(Slyyd::parse("vm.example.com").is_none());
         assert!(Slyyd::parse("vm:0").is_none());
         assert!(Slyyd::parse("bad host:1").is_none());
+        assert_eq!(
+            Slyyd::parse("VM.example.com:7443").unwrap().to_string(),
+            "vm.example.com:7443"
+        );
         assert!(Slyyd::parse("https://vm:1").is_none());
     }
 
@@ -259,6 +276,24 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn damaged_config_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("haven-state-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), "{not json").unwrap();
+        assert!(State::load(dir.clone()).is_err());
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"version":1,"slyyd":"bad host"}"#,
+        )
+        .unwrap();
+        assert!(State::load(dir.clone()).is_err());
+        std::fs::write(dir.join("config.json"), r#"{"version":1,"slyyd":null}"#).unwrap();
+        assert!(State::load(dir.clone()).unwrap().slyyd.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

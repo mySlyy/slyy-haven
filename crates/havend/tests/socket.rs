@@ -1,11 +1,28 @@
 //! End-to-end: start havend on a temp socket and state dir, talk JSON-RPC to it.
 //! The test binary plays a third-party app; `havend <cmd>` plays Haven's own CLI.
 
-use std::io::{BufRead, BufReader, Write};
+use haven_core::{json, rpc};
+use std::io::{BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// Start havend on `sock` with state in `data`, and wait until it answers.
+fn spawn_daemon(sock: &std::path::Path, data: &std::path::Path) -> Child {
+    let child = Command::new(env!("CARGO_BIN_EXE_havend"))
+        .env("HAVEN_SOCKET", sock)
+        .env("HAVEN_DATA_DIR", data)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let t = Instant::now();
+    while UnixStream::connect(sock).is_err() {
+        assert!(t.elapsed() < Duration::from_secs(5), "daemon did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child
+}
 
 struct Daemon {
     child: Child,
@@ -29,19 +46,16 @@ impl Daemon {
         let data = base.with_extension("d");
         let _ = std::fs::remove_file(&sock);
         let _ = std::fs::remove_dir_all(&data);
-        let child = Command::new(env!("CARGO_BIN_EXE_havend"))
-            .env("HAVEN_SOCKET", &sock)
-            .env("HAVEN_DATA_DIR", &data)
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let d = Daemon { child, sock, data };
-        let t = Instant::now();
-        while UnixStream::connect(&d.sock).is_err() {
-            assert!(t.elapsed() < Duration::from_secs(5), "daemon did not start");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        d
+        let child = spawn_daemon(&sock, &data);
+        Daemon { child, sock, data }
+    }
+
+    /// Stop the daemon and start a new one on the same socket and state.
+    fn restart(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.sock);
+        self.child = spawn_daemon(&self.sock, &self.data);
     }
 
     fn cli(&self, args: &[&str]) -> (bool, String) {
@@ -74,19 +88,19 @@ struct App {
 }
 
 impl App {
+    /// Next message from the daemon, framed by the same reader havend uses.
     fn line(&mut self) -> String {
-        let mut l = String::new();
-        self.r.read_line(&mut l).unwrap();
-        l
+        let mut buf = Vec::new();
+        rpc::read_message(&mut self.r, &mut buf)
+            .unwrap()
+            .unwrap_or_default()
     }
+    /// Send a request built with havend's own helpers; `params` is JSON text.
     fn call(&mut self, method: &str, params: &str) -> String {
         self.id += 1;
-        let msg = format!(
-            r#"{{"jsonrpc":"2.0","id":{},"method":"{method}","params":{params}}}"#,
-            self.id
-        );
-        self.s.write_all(msg.as_bytes()).unwrap();
-        self.s.write_all(b"\n").unwrap();
+        let params = json::parse(params).expect("test params are JSON");
+        let msg = rpc::request(self.id as i64, method, params);
+        rpc::write_message(&mut self.s, &msg).unwrap();
         self.line()
     }
     fn init(&mut self) -> String {
@@ -258,23 +272,8 @@ fn grants_survive_restart() {
     a.call("grants/request", r#"{"classes":["vision"]}"#);
     assert!(d.cli(&["grants", "approve", "r1"]).0);
     drop(a);
-    let data = d.data.clone();
-    let sock = d.sock.clone();
     let mut d = d;
-    let _ = d.child.kill();
-    let _ = d.child.wait();
-    let _ = std::fs::remove_file(&sock);
-    d.child = Command::new(env!("CARGO_BIN_EXE_havend"))
-        .env("HAVEN_SOCKET", &sock)
-        .env("HAVEN_DATA_DIR", &data)
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let t = Instant::now();
-    while UnixStream::connect(&sock).is_err() {
-        assert!(t.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    d.restart();
     let mut a = d.app();
     assert!(a.init().contains(r#""classes":["vision"]"#));
     let (ok, doc) = d.cli(&["doctor"]);

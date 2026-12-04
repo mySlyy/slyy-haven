@@ -6,6 +6,11 @@ use crate::json::{self, Value};
 use crate::proto;
 
 pub const CLASSES: &[&str] = &["fast", "smart", "vision", "embed"];
+
+/// Class names as a JSON array.
+fn strs(cs: &[String]) -> Value {
+    Value::Arr(cs.iter().map(|c| Value::str(c.clone())).collect())
+}
 /// After a denial, a new request from the same app is refused without asking
 /// again for this long (spec G1: "not in a loop").
 pub const DENY_COOLDOWN_SECS: u64 = 24 * 3600;
@@ -63,10 +68,7 @@ impl Ask {
 
     pub fn to_value(&self) -> Value {
         Value::obj([
-            (
-                "classes",
-                Value::Arr(self.classes.iter().map(|c| Value::str(c.clone())).collect()),
-            ),
+            ("classes", strs(&self.classes)),
             ("agent", Value::Bool(self.agent)),
         ])
     }
@@ -162,10 +164,7 @@ impl Store {
                     k.clone(),
                     Value::obj([
                         ("name", Value::str(g.name.clone())),
-                        (
-                            "classes",
-                            Value::Arr(g.classes.iter().map(|c| Value::str(c.clone())).collect()),
-                        ),
+                        ("classes", strs(&g.classes)),
                         ("agent", Value::Bool(g.agent)),
                         ("denied_at", Value::Num(g.denied_at as f64)),
                     ]),

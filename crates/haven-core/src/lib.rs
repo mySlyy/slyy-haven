@@ -8,4 +8,3 @@ pub mod json;
 #[rustfmt::skip]
 pub mod proto;
 pub mod rpc;
-pub mod sse;

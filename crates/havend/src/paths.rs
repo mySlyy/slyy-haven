@@ -2,25 +2,22 @@
 //!
 //! Socket — macOS: the shared Slyy app-group container, the one place
 //! sandboxed apps (Mailr) can reach: ~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock.
-//! Linux: $XDG_RUNTIME_DIR/slyy-haven.sock. HAVEN_SOCKET overrides both.
+//! Linux: $XDG_RUNTIME_DIR/slyy-haven.sock, else /tmp/slyy-haven-<uid>/haven.sock
+//! in a 0700 directory the daemon checks it owns. HAVEN_SOCKET overrides both.
 //!
 //! State (grants, config; no secrets) — macOS: ~/Library/Application Support/Slyy Haven;
 //! Linux: $XDG_DATA_HOME/slyy-haven or ~/.local/share/slyy-haven. HAVEN_DATA_DIR overrides.
 
 use std::path::PathBuf;
 
-#[cfg(target_os = "macos")]
-pub const TEAM_ID: &str = match option_env!("HAVEN_TEAM_ID") {
-    Some(t) if !t.is_empty() => t,
-    _ => "UNSETTEAM",
+/// Slyy Apple Team ID, set at build time. `None` in development builds,
+/// which cannot verify signatures; an empty value (e.g. an unset CI variable)
+/// counts as unset.
+pub const TEAM_ID: Option<&str> = match option_env!("HAVEN_TEAM_ID") {
+    Some(t) if !t.is_empty() => Some(t),
+    _ => None,
 };
-
-/// Development builds without a Team ID cannot verify signatures.
-/// An empty value (e.g. an unset CI variable) counts as unset.
-pub const TEAM_ID_UNSET: bool = match option_env!("HAVEN_TEAM_ID") {
-    Some(t) => t.is_empty(),
-    None => true,
-};
+pub const TEAM_ID_UNSET: bool = TEAM_ID.is_none();
 
 fn home() -> PathBuf {
     std::env::var_os("HOME")
@@ -39,7 +36,7 @@ pub fn socket_path() -> PathBuf {
 fn default_socket_path() -> PathBuf {
     home()
         .join("Library/Group Containers")
-        .join(format!("{TEAM_ID}.ai.slyy"))
+        .join(format!("{}.ai.slyy", TEAM_ID.unwrap_or("UNSETTEAM")))
         .join("haven.sock")
 }
 
@@ -47,20 +44,58 @@ fn default_socket_path() -> PathBuf {
 fn default_socket_path() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR") {
         Some(d) => PathBuf::from(d).join("slyy-haven.sock"),
-        None => PathBuf::from(format!("/tmp/slyy-haven-{}.sock", crate::peer::own_uid())),
+        None => fallback_dir().join("haven.sock"),
     }
+}
+
+/// Socket directory when there is no XDG runtime dir. Shared /tmp, so the
+/// daemon creates it 0700 and refuses it if another user got there first.
+#[cfg(not(target_os = "macos"))]
+fn fallback_dir() -> PathBuf {
+    PathBuf::from(format!("/tmp/slyy-haven-{}", crate::peer::own_uid()))
+}
+
+/// Create the socket's directory; a directory in shared /tmp must be ours
+/// and private.
+pub fn ensure_socket_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    #[cfg(not(target_os = "macos"))]
+    if dir == fallback_dir() {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::symlink_metadata(dir)?;
+        if !m.is_dir() || m.uid() != crate::peer::own_uid() || m.mode() & 0o077 != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is not a private directory owned by this user",
+                    dir.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("HAVEN_DATA_DIR") {
         return PathBuf::from(p);
     }
-    if cfg!(target_os = "macos") {
-        home().join("Library/Application Support/Slyy Haven")
-    } else {
-        match std::env::var_os("XDG_DATA_HOME") {
-            Some(d) => PathBuf::from(d).join("slyy-haven"),
-            None => home().join(".local/share/slyy-haven"),
-        }
+    default_data_dir()
+}
+
+#[cfg(target_os = "macos")]
+fn default_data_dir() -> PathBuf {
+    home().join("Library/Application Support/Slyy Haven")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn default_data_dir() -> PathBuf {
+    match std::env::var_os("XDG_DATA_HOME") {
+        Some(d) => PathBuf::from(d).join("slyy-haven"),
+        None => home().join(".local/share/slyy-haven"),
     }
 }

@@ -24,7 +24,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::paths::ensure_socket_dir(dir)?;
     }
     if path.exists() {
         // A live daemon answers; a stale socket file does not.
@@ -225,7 +225,7 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
         method::CONFIG_GET => {
             haven_only(s)?;
             let g = st.lock().unwrap();
-            let slyyd = g.slyyd.as_ref().map(|x| format!("{}:{}", x.host, x.port));
+            let slyyd = g.slyyd.as_ref().map(Slyyd::to_string);
             Ok(proto::ConfigGetResult { slyyd }.to_json())
         }
         method::CONFIG_SET => {
