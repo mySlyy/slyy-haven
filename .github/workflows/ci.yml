@@ -20,6 +20,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # B1: vendored haven.v1 must hash to the hub pin, proto.rs must be exactly what
+      # the hub generator makes. Hub is public; the commit SHA in hub_ref pins it.
+      - name: Contract check (haven.v1)
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/mySlyy/.github .hub
+          git -C .hub checkout -q "$(cat contracts/hub_ref)"
+          python3 .hub/scripts/gen_contracts.py verify --hub .hub --contract haven-v1 \
+            --schema contracts/haven.v1.schema.json --lang rust-haven \
+            --out crates/haven-core/src/proto.rs --label contracts/haven/v1/haven.schema.json
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

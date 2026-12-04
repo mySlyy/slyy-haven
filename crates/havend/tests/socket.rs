@@ -131,7 +131,10 @@ fn consent_flow() {
     let d = Daemon::start("consent");
     let mut a = d.app();
     a.init();
-    let denied = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    let denied = a.call(
+        "chat/stream",
+        r#"{"class":"fast","messages":[{"role":"user","content":"hi"}]}"#,
+    );
     assert!(
         denied.contains("-32003") && denied.contains("grants/request"),
         "{denied}"
@@ -157,9 +160,14 @@ fn consent_flow() {
     );
 
     // Granted now; the call stops at the (not yet built) Slyyd conduit.
-    let chat = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    let chat = a.call(
+        "chat/stream",
+        r#"{"class":"fast","messages":[{"role":"user","content":"hi"}]}"#,
+    );
     assert!(
-        chat.contains("-32007") && chat.contains("not configured"),
+        chat.contains("-32007")
+            && chat.contains("not configured")
+            && chat.contains(r#""configured":false"#),
         "{chat}"
     );
     assert!(a
@@ -174,14 +182,19 @@ fn consent_flow() {
     let (ok, _) = d.cli(&["grants", "deny", "r2"]);
     assert!(ok);
     assert!(a.line().contains(r#""allowed":false"#));
-    assert!(a
-        .call("grants/request", r#"{"classes":["smart"]}"#)
-        .contains("-32003"));
+    let again = a.call("grants/request", r#"{"classes":["smart"]}"#);
+    assert!(
+        again.contains("-32003") && again.contains(r#""retry_after":"#),
+        "{again}"
+    );
 
     // Config: Slyyd endpoint is set only through Haven's CLI/settings.
     let (ok, _) = d.cli(&["config", "slyyd", "slyyd.example.invalid:7443"]);
     assert!(ok);
-    let chat = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    let chat = a.call(
+        "chat/stream",
+        r#"{"class":"fast","messages":[{"role":"user","content":"hi"}]}"#,
+    );
     assert!(
         chat.contains("-32007") && chat.contains("not available yet"),
         "{chat}"
@@ -199,8 +212,42 @@ fn consent_flow() {
     let (ok, _) = d.cli(&["grants", "revoke", &key]);
     assert!(ok);
     assert!(a
-        .call("chat/stream", r#"{"class":"fast","messages":[]}"#)
+        .call(
+            "chat/stream",
+            r#"{"class":"fast","messages":[{"role":"user","content":"hi"}]}"#
+        )
         .contains("-32003"));
+}
+
+/// B1: params are checked against the generated contract types (I-20).
+#[test]
+fn contract_shapes_and_cancel() {
+    let d = Daemon::start("contract");
+    let mut a = d.app();
+    a.init();
+    let empty = a.call("chat/stream", r#"{"class":"fast","messages":[]}"#);
+    assert!(
+        empty.contains("-32602") && empty.contains("ChatStreamParams.messages"),
+        "{empty}"
+    );
+    let no_role = a.call("chat/stream", r#"{"messages":[{"content":"hi"}]}"#);
+    assert!(
+        no_role.contains("-32602") && no_role.contains("ChatStreamParams.messages[0].role"),
+        "{no_role}"
+    );
+    let class = a.call(
+        "chat/stream",
+        r#"{"class":"huge","messages":[{"role":"user","content":"hi"}]}"#,
+    );
+    assert!(
+        class.contains("-32602") && class.contains("unknown class"),
+        "{class}"
+    );
+    // Nothing streams before phase 3: every id is unknown or finished.
+    assert!(a
+        .call("chat/cancel", r#"{"stream_id":"s1"}"#)
+        .contains(r#""cancelled":false"#));
+    assert!(a.call("chat/cancel", "{}").contains("-32602"));
 }
 
 #[test]

@@ -5,8 +5,9 @@
 
 use crate::peer::{self, Peer};
 use crate::state::{self, Shared, Slyyd};
-use haven_core::grants::{Ask, Decision, CLASSES};
+use haven_core::grants::{Ask, Decision, CLASSES, DENY_COOLDOWN_SECS};
 use haven_core::json::Value;
+use haven_core::proto::{self, method, notification, DecodeError, ModelClass};
 use haven_core::rpc::{self, code, Request, RpcError};
 use std::io::{BufReader, BufWriter};
 use std::os::unix::fs::PermissionsExt;
@@ -133,12 +134,29 @@ fn handle(stream: UnixStream, peer: Peer, st: Shared) -> std::io::Result<()> {
     Ok(())
 }
 
-fn bad(msg: &'static str) -> RpcError {
+fn bad(msg: impl Into<String>) -> RpcError {
     RpcError::new(code::INVALID_PARAMS, msg)
+}
+
+/// Contract shape check (B1): a decode failure names the field, e.g.
+/// `ChatStreamParams.messages[0].role: required`.
+fn params<T>(r: Result<T, DecodeError>) -> Result<T, RpcError> {
+    r.map_err(|e| bad(e.to_string()))
 }
 
 fn io_err(e: std::io::Error) -> RpcError {
     RpcError::new(code::INTERNAL, format!("state write failed: {e}"))
+}
+
+/// `error.data` with only the given fields set (contract `ErrorData`).
+fn data(hint: Option<&str>, retry_after: Option<u64>, configured: Option<bool>) -> Value {
+    proto::ErrorData {
+        required: None,
+        hint: hint.map(str::to_string),
+        retry_after: retry_after.map(|t| t as i64),
+        configured,
+    }
+    .to_json()
 }
 
 fn haven_only(s: &Session) -> Result<(), RpcError> {
@@ -153,7 +171,7 @@ fn haven_only(s: &Session) -> Result<(), RpcError> {
 }
 
 fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<Value, RpcError> {
-    if req.method == "haven/initialize" {
+    if req.method == method::HAVEN_INITIALIZE {
         return initialize(s, peer, st, &req.params);
     }
     let Some(name) = s.name.clone() else {
@@ -164,78 +182,85 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
     };
     let p = &req.params;
     match req.method.as_str() {
-        "models/list" => Ok(models_list(s, st)),
-        "grants/request" => grants_request(s, &name, st, p),
-        "grants/list" => Ok(grants_list(s, st)),
-        "grants/decide" => {
+        method::MODELS_LIST => Ok(models_list(s, st)),
+        method::GRANTS_REQUEST => grants_request(s, &name, st, p),
+        method::GRANTS_LIST => Ok(grants_list(s, st)),
+        method::GRANTS_DECIDE => {
             haven_only(s)?;
-            let id = p
-                .get("request_id")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("request_id required"))?;
-            let allow = p
-                .get("allow")
-                .and_then(Value::as_bool)
-                .ok_or_else(|| bad("allow required"))?;
-            let found = st.lock().unwrap().decide(id, allow).map_err(io_err)?;
+            let p = params(proto::GrantsDecideParams::from_json(p))?;
+            let found = st
+                .lock()
+                .unwrap()
+                .decide(&p.request_id, p.allow)
+                .map_err(io_err)?;
             if !found {
                 return Err(bad("unknown request_id"));
             }
             Ok(Value::obj([("decided", Value::Bool(true))]))
         }
-        "grants/revoke" => {
+        method::GRANTS_REVOKE => {
             haven_only(s)?;
-            let app = p
-                .get("app")
-                .and_then(Value::as_str)
-                .ok_or_else(|| bad("app required"))?;
+            let p = params(proto::GrantsRevokeParams::from_json(p))?;
             let mut g = st.lock().unwrap();
-            let revoked = g.grants.revoke(app);
+            let revoked = g.grants.revoke(&p.app);
             g.save_grants().map_err(io_err)?;
             Ok(Value::obj([("revoked", Value::Bool(revoked))]))
         }
-        "config/get" => {
+        method::CONFIG_GET => {
             haven_only(s)?;
             let g = st.lock().unwrap();
-            let v = g
-                .slyyd
-                .as_ref()
-                .map(|x| Value::str(format!("{}:{}", x.host, x.port)))
-                .unwrap_or(Value::Null);
-            Ok(Value::obj([("slyyd", v)]))
+            let slyyd = g.slyyd.as_ref().map(|x| format!("{}:{}", x.host, x.port));
+            Ok(proto::ConfigGetResult { slyyd }.to_json())
         }
-        "config/set" => {
+        method::CONFIG_SET => {
             haven_only(s)?;
-            let v = match p.get("slyyd") {
-                Some(Value::Null) => None,
-                Some(Value::Str(x)) => {
-                    Some(Slyyd::parse(x).ok_or_else(|| bad("slyyd must be host:port"))?)
-                }
-                _ => return Err(bad("slyyd must be \"host:port\" or null")),
+            // Required but nullable: the generated decoder rejects an absent field (generator v2).
+            let p = params(proto::ConfigSetParams::from_json(p))?;
+            let v = match p.slyyd {
+                None => None,
+                Some(x) => Some(Slyyd::parse(&x).ok_or_else(|| bad("slyyd must be host:port"))?),
             };
             st.lock().unwrap().set_slyyd(v).map_err(io_err)?;
             Ok(Value::obj([("saved", Value::Bool(true))]))
         }
-        "chat/stream" => {
-            let class = p.get("class").and_then(Value::as_str).unwrap_or("smart");
-            if !CLASSES.contains(&class) {
-                return Err(bad("unknown class"));
-            }
-            let g = st.lock().unwrap();
-            if !g.grants.allows_class(&s.app, class) {
-                return Err(RpcError::new(
-                    code::GRANT_DENIED,
-                    format!("no grant for class {class}"),
-                )
-                .with_data(Value::obj([("hint", Value::str("call grants/request"))])));
-            }
-            Err(slyyd_unavailable(g.slyyd.is_some()))
+        method::CHAT_STREAM => chat_stream(s, st, p),
+        method::CHAT_CANCEL => {
+            let p = params(proto::ChatCancelParams::from_json(p))?;
+            // No stream is ever started before phase 3, so every id is unknown or finished.
+            let _ = p.stream_id;
+            Ok(Value::obj([("cancelled", Value::Bool(false))]))
         }
         _ => Err(RpcError::new(
             code::METHOD_NOT_FOUND,
             format!("unknown method {}", req.method),
         )),
     }
+}
+
+fn chat_stream(s: &Session, st: &Shared, p: &Value) -> Result<Value, RpcError> {
+    let p = params(proto::ChatStreamParams::from_json(p))?;
+    if p.messages.is_empty() {
+        return Err(bad("ChatStreamParams.messages: at least one message"));
+    }
+    if p.messages
+        .iter()
+        .any(|m| matches!(m.role, proto::ChatMessageRole::Unknown(_)))
+    {
+        return Err(bad("ChatStreamParams.messages: unknown role"));
+    }
+    let class = p.class.unwrap_or(ModelClass::Smart);
+    if matches!(class, ModelClass::Unknown(_)) {
+        return Err(bad("unknown class"));
+    }
+    let g = st.lock().unwrap();
+    if !g.grants.allows_class(&s.app, class.as_str()) {
+        return Err(RpcError::new(
+            code::GRANT_DENIED,
+            format!("no grant for class {}", class.as_str()),
+        )
+        .with_data(data(Some("call grants/request"), None, None)));
+    }
+    Err(slyyd_unavailable(g.slyyd.is_some()))
 }
 
 /// Phase 3 forwards to Slyyd; until then calls stop here with a clear reason.
@@ -245,69 +270,83 @@ fn slyyd_unavailable(configured: bool) -> RpcError {
     } else {
         "Slyyd is not configured in Haven settings"
     };
-    RpcError::new(code::SLYYD_UNAVAILABLE, msg)
+    RpcError::new(code::SLYYD_UNAVAILABLE, msg).with_data(data(None, None, Some(configured)))
+}
+
+/// Unicode format characters (category Cf: bidi overrides, zero-width, tags).
+/// They can make a consent sheet show a name other than the bytes say.
+fn is_format(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F)
+}
+
+/// Display-only app name: no control or format characters, at most 64 chars.
+fn display_name(raw: Option<&str>) -> String {
+    let name: String = raw
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() && !is_format(*c))
+        .take(64)
+        .collect();
+    let name = name.trim();
+    if name.is_empty() {
+        "unknown app".to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Value, RpcError> {
-    let requested = p
-        .get("protocol")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("protocol required"))?;
-    if !rpc::protocol_compatible(requested) {
+    let p = params(proto::InitializeParams::from_json(p))?;
+    if !rpc::protocol_compatible(&p.protocol) {
         return Err(
-            RpcError::new(code::PROTOCOL_MISMATCH, "unsupported protocol")
-                .with_data(Value::obj([("required", Value::str(rpc::PROTOCOL))])),
+            RpcError::new(code::PROTOCOL_MISMATCH, "unsupported protocol").with_data(
+                proto::ErrorData {
+                    required: Some(rpc::PROTOCOL.to_string()),
+                    hint: None,
+                    retry_after: None,
+                    configured: None,
+                }
+                .to_json(),
+            ),
         );
     }
     // The self-declared name is display-only (consent sheet); identity is the peer.
-    let name: String = p
-        .get("app")
-        .and_then(|a| a.get("name"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown app")
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(64)
-        .collect();
-    s.name = Some(name);
-    Ok(Value::obj([
-        ("protocol", Value::str(rpc::PROTOCOL)),
-        (
-            "server",
-            Value::obj([
-                ("name", Value::str("havend")),
-                ("version", Value::str(env!("CARGO_PKG_VERSION"))),
-            ]),
-        ),
-        (
-            "peer",
-            Value::obj([
-                ("app", Value::str(s.app.clone())),
-                ("signature_verified", Value::Bool(peer.signature_verified)),
-            ]),
-        ),
-        (
-            "capabilities",
-            Value::Arr(vec![Value::str("grants"), Value::str("models")]),
-        ),
-        ("grants", own_grant(s, st)),
-    ]))
+    s.name = Some(display_name(p.app.as_ref().and_then(|a| a.name.as_deref())));
+    Ok(proto::InitializeResult {
+        protocol: rpc::PROTOCOL.to_string(),
+        server: proto::InitializeResultServer {
+            name: "havend".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        },
+        peer: proto::InitializeResultPeer {
+            app: s.app.clone(),
+            signature_verified: peer.signature_verified,
+        },
+        capabilities: vec!["grants".to_string(), "models".to_string()],
+        grants: own_grant(s, st),
+    }
+    .to_json())
 }
 
-fn own_grant(s: &Session, st: &Shared) -> Value {
+fn classes(cs: &[String]) -> Vec<ModelClass> {
+    cs.iter().map(|c| ModelClass::parse(c)).collect()
+}
+
+fn own_grant(s: &Session, st: &Shared) -> proto::AppGrant {
     let g = st.lock().unwrap();
     match g.grants.get(&s.app) {
-        Some(a) => Value::obj([
-            (
-                "classes",
-                Value::Arr(a.classes.iter().map(|c| Value::str(c.clone())).collect()),
-            ),
-            ("agent", Value::Bool(a.agent)),
-        ]),
-        None => Value::obj([
-            ("classes", Value::Arr(Vec::new())),
-            ("agent", Value::Bool(false)),
-        ]),
+        Some(a) => proto::AppGrant {
+            classes: classes(&a.classes),
+            agent: a.agent,
+        },
+        None => proto::AppGrant {
+            classes: Vec::new(),
+            agent: false,
+        },
     }
 }
 
@@ -315,11 +354,23 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
     let ask = Ask::from_params(p).map_err(bad)?;
     let mut g = st.lock().unwrap();
     match g.grants.decide(&s.app, &ask, state::now()) {
-        Decision::Granted => Ok(Value::obj([("status", Value::str("granted"))])),
-        Decision::Denied => Err(RpcError::new(
-            code::GRANT_DENIED,
-            "denied recently; ask again later",
-        )),
+        Decision::Granted => Ok(proto::GrantsRequestResult {
+            status: proto::GrantsRequestResultStatus::Granted,
+            request_id: None,
+        }
+        .to_json()),
+        Decision::Denied => {
+            let denied_at = g.grants.get(&s.app).map_or(0, |a| a.denied_at);
+            Err(
+                RpcError::new(code::GRANT_DENIED, "denied recently; ask again later").with_data(
+                    data(
+                        Some("ask again after retry_after"),
+                        Some(denied_at + DENY_COOLDOWN_SECS),
+                        None,
+                    ),
+                ),
+            )
+        }
         Decision::Ask => {
             let w = s.w.clone();
             let id_cell: Arc<Mutex<String>> = Arc::default();
@@ -329,15 +380,15 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
                 name,
                 ask.clone(),
                 Box::new(move |allowed| {
-                    let params = Value::obj([
-                        (
-                            "request_id",
-                            Value::str(id_for_notify.lock().unwrap().clone()),
-                        ),
-                        ("allowed", Value::Bool(allowed)),
-                    ]);
+                    let params = proto::GrantsDecidedParams {
+                        request_id: id_for_notify.lock().unwrap().clone(),
+                        allowed,
+                    };
                     // The app may be gone; that's fine, the grant is stored.
-                    let _ = send(&w, &rpc::notification("grants/decided", params));
+                    let _ = send(
+                        &w,
+                        &rpc::notification(notification::GRANTS_DECIDED, params.to_json()),
+                    );
                 }),
             );
             *id_cell.lock().unwrap() = id.clone();
@@ -347,69 +398,76 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
                 s.app,
                 ask.to_value().to_json()
             );
-            Ok(Value::obj([
-                ("status", Value::str("pending")),
-                ("request_id", Value::str(id)),
-            ]))
+            Ok(proto::GrantsRequestResult {
+                status: proto::GrantsRequestResultStatus::Pending,
+                request_id: Some(id),
+            }
+            .to_json())
         }
     }
 }
 
 fn grants_list(s: &Session, st: &Shared) -> Value {
     if !s.haven {
-        return Value::obj([
-            ("app", Value::str(s.app.clone())),
-            ("grants", own_grant(s, st)),
-        ]);
+        return proto::GrantsListResultApp {
+            app: s.app.clone(),
+            grants: own_grant(s, st),
+        }
+        .to_json();
     }
     let g = st.lock().unwrap();
     let apps = g
         .grants
         .apps
         .iter()
-        .map(|(k, a)| {
-            Value::obj([
-                ("app", Value::str(k.clone())),
-                ("name", Value::str(a.name.clone())),
-                (
-                    "classes",
-                    Value::Arr(a.classes.iter().map(|c| Value::str(c.clone())).collect()),
-                ),
-                ("agent", Value::Bool(a.agent)),
-                ("denied_at", Value::Num(a.denied_at as f64)),
-            ])
+        .map(|(k, a)| proto::GrantsListResultHavenAppsItem {
+            app: k.clone(),
+            name: a.name.clone(),
+            classes: classes(&a.classes),
+            agent: a.agent,
+            denied_at: a.denied_at as i64,
         })
         .collect();
     let mut pending: Vec<_> = g.pending.iter().collect();
     pending.sort_by(|a, b| a.0.cmp(b.0));
     let pending = pending
         .into_iter()
-        .map(|(id, p)| {
-            Value::obj([
-                ("request_id", Value::str(id.clone())),
-                ("app", Value::str(p.app.clone())),
-                ("name", Value::str(p.name.clone())),
-                ("ask", p.ask.to_value()),
-            ])
+        .map(|(id, p)| proto::GrantsListResultHavenPendingItem {
+            request_id: id.clone(),
+            app: p.app.clone(),
+            name: p.name.clone(),
+            ask: p.ask.to_proto(),
         })
         .collect();
-    Value::obj([("apps", Value::Arr(apps)), ("pending", Value::Arr(pending))])
+    proto::GrantsListResultHaven { apps, pending }.to_json()
 }
 
 /// Classes and whether this app may use them. Concrete models come from Slyyd.
 fn models_list(s: &Session, st: &Shared) -> Value {
     let g = st.lock().unwrap();
-    let classes = CLASSES
-        .iter()
-        .map(|c| {
-            Value::obj([
-                ("class", Value::str(*c)),
-                ("granted", Value::Bool(g.grants.allows_class(&s.app, c))),
-            ])
-        })
-        .collect();
-    Value::obj([
-        ("classes", Value::Arr(classes)),
-        ("slyyd_configured", Value::Bool(g.slyyd.is_some())),
-    ])
+    proto::ModelsListResult {
+        classes: CLASSES
+            .iter()
+            .map(|c| proto::ModelsListResultClassesItem {
+                class: ModelClass::parse(c),
+                granted: g.grants.allows_class(&s.app, c),
+            })
+            .collect(),
+        slyyd_configured: g.slyyd.is_some(),
+    }
+    .to_json()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_name;
+
+    #[test]
+    fn app_name_drops_control_and_format_chars() {
+        // U+202E (right-to-left override) and U+200B (zero width) could fake a name.
+        assert_eq!(display_name(Some("Ma\u{202E}il\u{200B}r\n")), "Mailr");
+        assert_eq!(display_name(Some("\u{2066}\u{2069}")), "unknown app");
+        assert_eq!(display_name(None), "unknown app");
+        assert_eq!(display_name(Some(&"x".repeat(100))).len(), 64);
+    }
 }

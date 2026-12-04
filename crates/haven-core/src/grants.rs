@@ -3,6 +3,7 @@
 //! the daemon owns the file and the locking.
 
 use crate::json::{self, Value};
+use crate::proto;
 
 pub const CLASSES: &[&str] = &["fast", "smart", "vision", "embed"];
 /// After a denial, a new request from the same app is refused without asking
@@ -26,24 +27,38 @@ pub struct Ask {
 }
 
 impl Ask {
-    pub fn from_params(p: &Value) -> Result<Ask, &'static str> {
-        let mut classes = Vec::new();
-        if let Some(cs) = p.get("classes") {
-            for c in cs.as_arr().ok_or("classes must be an array")? {
-                let c = c.as_str().ok_or("class must be a string")?;
-                if !CLASSES.contains(&c) {
-                    return Err("unknown class");
-                }
-                if !classes.iter().any(|x| x == c) {
-                    classes.push(c.to_string());
-                }
+    /// `grants/request` params: shape from the contract (`proto::Ask`), then the
+    /// rules the generator leaves to the receiver (known class, at least one ask).
+    pub fn from_params(p: &Value) -> Result<Ask, String> {
+        let wire = proto::Ask::from_json(p).map_err(|e| e.to_string())?;
+        let mut classes: Vec<String> = Vec::new();
+        for c in wire.classes.unwrap_or_default() {
+            if matches!(c, proto::ModelClass::Unknown(_)) {
+                return Err("unknown class".into());
+            }
+            // Duplicates dropped (contract: uniqueItems).
+            if !classes.iter().any(|x| x == c.as_str()) {
+                classes.push(c.as_str().to_string());
             }
         }
-        let agent = p.get("agent").and_then(Value::as_bool).unwrap_or(false);
+        let agent = wire.agent.unwrap_or(false);
         if classes.is_empty() && !agent {
-            return Err("ask for at least one class or agent access");
+            return Err("ask for at least one class or agent access".into());
         }
         Ok(Ask { classes, agent })
+    }
+
+    /// Wire form for `grants/list` (pending items).
+    pub fn to_proto(&self) -> proto::Ask {
+        proto::Ask {
+            classes: Some(
+                self.classes
+                    .iter()
+                    .map(|c| proto::ModelClass::parse(c))
+                    .collect(),
+            ),
+            agent: Some(self.agent),
+        }
     }
 
     pub fn to_value(&self) -> Value {
