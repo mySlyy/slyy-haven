@@ -1,0 +1,164 @@
+# Slyy Haven — functional spec
+
+As of 2026-12-04. Moved from the claude.ai spec page (tab "spec"), which is no longer maintained.
+Cross-repo decisions live in the hub ([mySlyy/.github](https://github.com/mySlyy/.github)): `docs/adr/`,
+`docs/decisions_open.md`, `contracts/`. This file covers Haven only and points there.
+
+Slyy Haven is one small local service on the user's devices: the only conduit from Slyy's user-facing
+apps (Slyy Desktop, Mailr, Shot; mobile through HavenKit) to the user's DART, the disposable microVM where
+Slyyd, Pi-Host and the workspaces run (hub ADR 0003). Apps talk to Haven over a local socket; Haven checks
+who they are and what they may do, and forwards to Slyyd.
+
+## Scope
+
+Haven decides which local app may reach the user's DART, and for what. It calls no models, runs no agents
+and fetches no data: Slyyd and Pi-Host do that inside the DART.
+
+Goals
+
+- One conduit per device: apps reach their DART only through Haven, over one authenticated connection.
+- Per-app consent: the user sees and controls which app may use which model classes and agent access.
+- No provider keys, passwords or source credentials in Haven. Its only secret is its own RACP device token,
+  kept in the OS keystore (hub ADR 0005, P2).
+- Apps ask for a model class (fast, smart, vision, embed); Slyyd maps it to a model.
+- Optional for each app: Mailr and Shot work without AI when Haven is not installed.
+- ≤ 1 MB installed per architecture (soft cap; CI fails above 1.1 MB).
+
+Non-goals
+
+- Model calls, provider keys, class mapping, fallback chains, prompt caching: Slyyd / Pi-Host.
+- Agent loop, memory, transcripts (Pi-Host); data fetching, MCP servers, IMAP/SMTP, document extraction (Slyyd).
+- Mail passwords and Google / Microsoft OAuth: Mailr keeps its own. MCP auth: Slyyd.
+- OpenAI-compatible endpoint (dropped).
+- Third-party apps in v1: only apps signed by the Slyy Team ID connect.
+- Local model inference.
+
+## Architecture
+
+```
+Slyy Desktop · Mailr · Shot · Haven tray / CLI
+        │  haven.v1 (JSON-RPC 2.0, local socket 0600, peer identity from the OS)
+        ▼
+   Slyy Haven (havend): app identity · grants · Slyyd link · folder sync
+        │  RACP v1 over WSS 443, /v1/racp/ws, subprotocol pi-racp.v1.jsonrpc,
+        │  bearer pdt1. device token, WebPKI + SPKI pins (hub ADR 0005)
+        ▼
+   edge router (TLS/SNI passthrough, wakes a suspended DART)
+        ▼
+   user DART: Slyyd (Rust gateway) → Pi-Host (TypeScript, replaceable) → workspace sandboxes
+        ▼
+   model providers (keys in Slyyd) · data sources (as the user, through Slyyd's egress proxy)
+```
+
+Haven talks only to Slyyd, never to Pi-Host directly.
+
+## Clients
+
+| Client | Uses Haven for | Notes |
+| --- | --- | --- |
+| Slyy Desktop (gateway build) | Agent sessions and runs on Pi-Host through Haven (hub ADR 0003); write confirms | |
+| Slyy-Mailr | `assist/*` (haven.v1.1, hub ADR 0008) with read-only app tools; `chat/stream` for one-shot calls | Holds its own mail credentials |
+| Slyy-Shot | `chat/stream` class vision (once RACP has image parts, hub spec 001) | |
+| Haven tray app (macOS menu bar; Windows later) | Consent prompts, grants, pairing, status | Approves through the bundled CLI, so it counts as Haven itself |
+| haven CLI | Development, CI, pairing | Same binary as the daemon |
+| Mobile apps | HavenKit inside each app (P3 open) | iOS allows no shared daemon |
+
+## Functional requirements
+
+| ID | Requirement | Status |
+| --- | --- | --- |
+| I1 | Identify every caller from the OS: same uid; macOS audit token → code signature against the Slyy Team ID; Linux exe path. Release builds with a Team ID admit only verified Slyy apps | Done |
+| G1 | First request creates a consent request; the user decides in Haven's own UI; `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (tray app: see README) |
+| G2 | Grants per app (classes, agent); revoke takes effect on the next call; `grants.json` 0600 | Done |
+| G3 | Org policy can only narrow grants | Later |
+| H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend` / `ai.slyy.haven`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |
+| L1 | Pair with Slyyd by QR / code (`ppt1.` → `connection/pair` → `pdt1.` in the OS keystore), roles controller + approver, never the terminal scope (hub ADR 0005, 0007) | Phase 3 |
+| L2 | RACP link: one I/O thread, write queue, `connection/initialize`, 25 s ping, reconnect with backoff, close 4401 → `repair_needed` | Phase 3 |
+| L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only | Phase 3 |
+| M1 | `chat/stream` → RACP `completion/stream` (classes fast, smart; vision / embed error until RACP has them), idempotent, `app` = caller's app key | Phase 3 |
+| M2 | `chat/cancel` → `completion/cancel`; an app's streams are cancelled when it disconnects | Phase 3 |
+| A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | After phase 3; needs hub spec 002 |
+| F1 | One-way folder sync desktop → DART, files over 25 MB skipped, per-folder grant period (P11, P12, P23 open) | Later |
+| U1 | Usage per app, class and day (metered in Slyyd per app key, P8) | Later |
+| D1 | `haven doctor`: socket, state, grants, link state, Slyyd reachability; never a secret | Done (link state: phase 3) |
+
+## Client API
+
+haven.v1 is authored in the hub (`contracts/haven/v1`), vendored here as `contracts/haven.v1.schema.json`
+and generated into `crates/haven-core/src/proto.rs` (never edit by hand). The method table, error codes and
+notifications are in the README. A client asks for `haven.v1` or `haven.v1.N`; another major fails with
+`PROTOCOL_MISMATCH`. The first call must be `haven/initialize`.
+
+## Key flows
+
+**First use (Shot):** Shot connects to the socket in the shared app-group container and calls
+`haven/initialize` → Haven reads Shot's identity from the socket peer → `grants/request {classes:["vision"]}`
+→ `pending` + `request_id` → the tray shows "Slyy Shot wants to use AI models (vision)", leading with the
+verified app key → Allow → `grants/decided` to Shot.
+
+**Pairing:** the owner's desktop (or org policy) shows a QR `{"slyy":1,"url","token","exp","spki","spki_next"}`
+→ `haven pair <code>` → Haven connects to the DART, checks the pin, calls `connection/pair` with the `ppt1.`
+token → stores the `pdt1.` token in the OS keystore and the URL + pins in `config.json`.
+
+**One-shot model call (Mailr summarises):** `chat/stream {class: fast, messages}` → grant check →
+`completion/stream` with a new idempotency key → `completion/delta` → `chat/delta` to Mailr.
+
+**App assistant (Mailr, haven.v1.1):** `assist/run` → RACP `session/create` + `turn/start` with Mailr's
+read-only tools → `app_tools/call` round trips (30 s timeout) → proposals → the user confirms in Mailr →
+`assist/confirm` → `approval/respond`.
+
+## Install, discovery, updates
+
+- macOS: `Slyy Haven.app` holds `havend` (daemon + CLI) and the tray app; the tray registers `havend` as a
+  launch agent with SMAppService (macOS 13+). Any Slyy app may install it; the others reuse it (P15 open).
+- Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14);
+  Linux `$XDG_RUNTIME_DIR/slyy-haven.sock`, else `/tmp/slyy-haven-<uid>/haven.sock` (0700, owner checked).
+- State: `~/Library/Application Support/Slyy Haven` (Linux `$XDG_DATA_HOME/slyy-haven`): `grants.json`,
+  `config.json`; 0700 / 0600, atomic writes; no secrets. The device token is in the OS keystore only.
+- Not installed: apps hide AI features. Too old / too new: `PROTOCOL_MISMATCH`; apps never downgrade Haven.
+- Self-update from a signed feed: not built; feed format and signing key not decided.
+
+## Security and privacy
+
+- Caller identity from the OS, never from request fields; the app name is display-only and stripped of
+  control and format characters.
+- Socket 0600 under umask 0177; state 0700 / 0600; consent decisions only from Haven itself (H1).
+- One secret: the RACP device token, OS keystore only (Haven-only access on macOS). Revocation closes the
+  link with 4401 (hub ADR 0005); DPoP binding to a Secure Enclave / TPM key in v1.x.
+- Logs record method, app and errors, never prompts or content.
+- Parsers on trust boundaries (JSON, JSON-RPC framing, HTTP head, grants file; WebSocket in phase 3) are
+  fuzzed in CI.
+
+## Non-functional targets
+
+| Measure | Target |
+| --- | --- |
+| Installed per architecture | ≤ 1 MB soft cap, CI fails above 1.1 MB (plan ~840 KB incl. tray) |
+| `havend` binary | CI gate 512 KB today (471,616 B on Linux x86-64 on 2026-12-04) |
+| Memory idle / per stream | ≤ 4 MB / ≤ 1 MB |
+| Added latency to first token | ≤ 5 ms over Slyyd's own |
+| Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
+| Platforms | macOS 13+ (Apple silicon first), Linux x86-64/arm64, Windows 10+ later, mobile via HavenKit |
+| UI languages | English, German (formal "Sie") |
+
+## Open decisions for Haven
+
+The register is the hub's `docs/decisions_open.md`. Haven-relevant ones as of 2026-12-04: P3 (HavenKit on
+mobile), P8 (usage metering), P10 (audit of grant decisions to the AUD VM), P11 / P12 / P23 (folder sync),
+P13 (Network.framework instead of SecureTransport), P15 (which app installs Haven first), P16 (third-party
+apps), P17 (Linux UI), P18 (Windows identity), P20 (version skew), P21 (filtering client data), P22 (tray
+scope). Self-update feed format is not in the register yet.
+
+## Decision log (Haven-local)
+
+| Date | Decision |
+| --- | --- |
+| 2026-11-27 | Installed size cap 1 MB per architecture, soft; stable Rust only |
+| 2026-11-27 | Haven is a conduit only; data fetching and document extraction happen in Slyyd |
+| 2026-11-28 | Mailr holds its own mail credentials; Slyyd holds MCP auth and provider keys |
+| 2026-11-28 | Model calls go through Slyyd only; OpenAI-compatible endpoint dropped |
+| 2026-11-28 | Users control Haven through a tray app; the CLI remains for development and CI |
+| 2026-11-28 | One-way folder sync, files over 25 MB skipped, per-folder grant period |
+| 2026-11-30 | Hub ADR 0005: pairing, `pdt1.` token in the OS keystore (supersedes "no keystore"), SPKI pins, one Team ID |
+| 2026-12-03 | Hub ADR 0008: app assistants run on Pi-Host; haven.v1.1 `assist/*`, `app_tools/call` |
+| 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions |
