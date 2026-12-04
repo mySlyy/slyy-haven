@@ -20,7 +20,14 @@
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
+	<!-- Restart only after a crash: a clean exit (e.g. "already running"
+	     because another havend serves the socket) must not loop. -->
 	<key>KeepAlive</key>
-	<true/>
+	<dict>
+		<key>Crashed</key>
+		<true/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
 </dict>
 </plist>

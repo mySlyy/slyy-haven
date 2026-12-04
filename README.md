@@ -93,8 +93,9 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 ## Release signing (macOS)
 
-The `macos` CI job signs (hardened runtime) and notarizes `havend` when these are set
-in the GitHub repo settings. Nothing secret lives in the repo.
+The `macos` CI job signs the app when these are set in the GitHub repo settings: `havend`
+(identifier `ai.slyy.havend`), then the tray and `Slyy Haven.app` (`ai.slyy.haven`), all with
+hardened runtime; it notarizes and staples the zipped app. Nothing secret lives in the repo.
 
 | Kind | Name | Value |
 | --- | --- | --- |
