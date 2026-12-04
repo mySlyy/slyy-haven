@@ -59,7 +59,9 @@ jobs:
           set -euo pipefail
           cd fuzz
           for t in json rpc http sse grants; do
-            cargo fuzz run "$t" -- -max_total_time="$SECS"
+            # The prebuilt cargo-fuzz is a musl binary and would default to musl,
+            # which the sanitizer does not support: name the target.
+            cargo fuzz run --target x86_64-unknown-linux-gnu "$t" -- -max_total_time="$SECS"
           done
 
   macos:
