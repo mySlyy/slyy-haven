@@ -35,9 +35,14 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 3-18 s in `unlink` on the first try. launchd (a system process) creates it
 /// at once, mode 0600 (`SockPathMode` in install.rs), and hands over the fd.
 pub fn listener(path: &Path) -> std::io::Result<UnixListener> {
+    // Ask launchd only when it started us (it sets XPC_SERVICE_NAME to the job
+    // label): the call sets up launchd IPC, which a daemon started any other
+    // way (CLI, dev, CI) should not pay for.
     #[cfg(target_os = "macos")]
-    if let Some(l) = launchd_socket()? {
-        return Ok(l);
+    if std::env::var_os("XPC_SERVICE_NAME").is_some_and(|v| v == crate::install::LABEL) {
+        if let Some(l) = launchd_socket()? {
+            return Ok(l);
+        }
     }
     bind(path)
 }

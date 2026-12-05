@@ -67,7 +67,7 @@ Trust the app key, not the name: `team:<TeamID>/<bundle id>` is a verified signa
 ```sh
 haven unpair                        # optional: deletes the device token from the Keychain (local only;
                                     #   revoke the device at Slyyd/DART as well)
-haven uninstall                     # unloads the agent, removes plist, binary and socket file
+haven uninstall                     # unloads the agent, removes plist and binary
 ```
 
 State (`~/Library/Application Support/Slyy Haven`: grants, pairing; no secrets), the socket folder and the log stay. Delete them by hand for a full removal.

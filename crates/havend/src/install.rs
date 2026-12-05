@@ -11,7 +11,7 @@
 //!      starts havend at login and again on demand after a crash
 //!
 //! Running it again updates the binary and restarts the agent.
-//! uninstall: unload, remove the plist, the binary and the socket file. State (grants, pairing)
+//! uninstall: unload, remove the plist and the binary (the socket file may stay). State (grants, pairing)
 //! and the Keychain device token stay; `haven unpair` first drops the token.
 
 use std::path::{Path, PathBuf};
@@ -234,18 +234,17 @@ pub fn install() -> Result<(), String> {
 pub fn uninstall() -> Result<(), String> {
     let home = home()?;
     bootout();
-    // launchd leaves its socket file behind.
-    for p in [
-        plist_path(&home),
-        bin_path(&home),
-        crate::paths::default_socket(),
-    ] {
+    for p in [plist_path(&home), bin_path(&home)] {
         match std::fs::remove_file(&p) {
             Ok(()) => println!("removed {}", p.display()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", p.display())),
         }
     }
+    // launchd leaves its socket file behind; macOS may refuse to let us
+    // delete it from the app-group container. Harmless: the next install
+    // replaces it.
+    let _ = std::fs::remove_file(crate::paths::default_socket());
     // The bin directory is ours; state next to it stays.
     let _ = std::fs::remove_dir(bin_path(&home).parent().unwrap_or(&home));
     println!(
