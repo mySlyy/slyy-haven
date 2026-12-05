@@ -26,6 +26,60 @@ const STACK: usize = 256 * 1024;
 /// blocking whoever writes to it.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The listening socket: launchd's when started as the macOS launch agent
+/// (socket activation), else bound here (CLI-started daemon, dev, Linux).
+///
+/// Why launchd owns it on macOS: the socket lives in the app-group container
+/// (~/Library/Group Containers/<TeamID>.ai.slyy). macOS guards writes there;
+/// a launchd-started havend creating or unlinking the socket file blocked for
+/// 3-18 s in `unlink` on the first try. launchd (a system process) creates it
+/// at once, mode 0600 (`SockPathMode` in install.rs), and hands over the fd.
+pub fn listener(path: &Path) -> std::io::Result<UnixListener> {
+    #[cfg(target_os = "macos")]
+    if let Some(l) = launchd_socket()? {
+        return Ok(l);
+    }
+    bind(path)
+}
+
+/// `launch_activate_socket("Listeners")`: Some when launchd manages our
+/// socket, None when not started by launchd (ESRCH) or no such entry (ENOENT).
+#[cfg(target_os = "macos")]
+fn launchd_socket() -> std::io::Result<Option<UnixListener>> {
+    use std::os::unix::io::FromRawFd;
+    extern "C" {
+        // libSystem (liblaunch), macOS 10.10+; not bound by the libc crate.
+        fn launch_activate_socket(
+            name: *const libc::c_char,
+            fds: *mut *mut libc::c_int,
+            cnt: *mut libc::size_t,
+        ) -> libc::c_int;
+    }
+    let mut fds: *mut libc::c_int = std::ptr::null_mut();
+    let mut cnt: libc::size_t = 0;
+    let rc = unsafe { launch_activate_socket(c"Listeners".as_ptr(), &mut fds, &mut cnt) };
+    if rc == libc::ESRCH || rc == libc::ENOENT {
+        return Ok(None);
+    }
+    if rc != 0 {
+        return Err(std::io::Error::from_raw_os_error(rc));
+    }
+    // One SockPathName -> one fd; close any extra, free the array (malloc'd by launchd).
+    let fd = unsafe {
+        let all = std::slice::from_raw_parts(fds, cnt);
+        let first = all.first().copied();
+        for &extra in all.iter().skip(1) {
+            libc::close(extra);
+        }
+        libc::free(fds as *mut libc::c_void);
+        first
+    };
+    match fd {
+        Some(fd) => Ok(Some(unsafe { UnixListener::from_raw_fd(fd) })),
+        None => Ok(None),
+    }
+}
+
 pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     if let Some(dir) = path.parent() {
         crate::paths::ensure_socket_dir(dir)?;

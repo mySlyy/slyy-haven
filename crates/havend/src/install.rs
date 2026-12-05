@@ -6,10 +6,12 @@
 //!      (temp file + rename: a running daemon keeps its old inode)
 //!   2. write ~/Library/LaunchAgents/ai.slyy.havend.plist pointing at that copy
 //!   3. launchctl bootout (old) + bootstrap (new) in the user's GUI domain,
-//!      then wait for the socket
+//!      then wait for the socket. launchd owns the socket (socket activation,
+//!      see server::listener): it creates it in the app-group container,
+//!      starts havend at login and again on demand after a crash
 //!
 //! Running it again updates the binary and restarts the agent.
-//! uninstall: unload, remove the plist and the binary. State (grants, pairing)
+//! uninstall: unload, remove the plist, the binary and the socket file. State (grants, pairing)
 //! and the Keychain device token stay; `haven unpair` first drops the token.
 
 use std::path::{Path, PathBuf};
@@ -48,10 +50,12 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// Launch agent: start at login, restart only after a crash (a clean exit,
-/// e.g. "already running", must not loop), stderr to a log file.
-pub fn plist(bin: &Path, log: &Path) -> String {
+/// e.g. "already running", must not loop), stderr to a log file. launchd
+/// owns the socket (`Sockets`, mode 0600 = 384); see server::listener.
+pub fn plist(bin: &Path, log: &Path, sock: &Path) -> String {
     let bin = xml_escape(&bin.to_string_lossy());
     let log = xml_escape(&log.to_string_lossy());
+    let sock = xml_escape(&sock.to_string_lossy());
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -73,6 +77,16 @@ pub fn plist(bin: &Path, log: &Path) -> String {
 	</dict>
 	<key>ThrottleInterval</key>
 	<integer>10</integer>
+	<key>Sockets</key>
+	<dict>
+		<key>Listeners</key>
+		<dict>
+			<key>SockPathName</key>
+			<string>{sock}</string>
+			<key>SockPathMode</key>
+			<integer>384</integer>
+		</dict>
+	</dict>
 	<key>StandardErrorPath</key>
 	<string>{log}</string>
 </dict>
@@ -178,8 +192,14 @@ pub fn install() -> Result<(), String> {
     if let Some(d) = log.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
+    // The socket folder must exist for launchd; created from this (user's)
+    // process, the app-group container is not yet guarded against us.
+    let sock = crate::paths::default_socket();
+    if let Some(d) = sock.parent() {
+        crate::paths::ensure_socket_dir(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
     let pl = plist_path(&home);
-    write_atomic(&pl, plist(&bin, &log).as_bytes(), 0o600)?;
+    write_atomic(&pl, plist(&bin, &log, &sock).as_bytes(), 0o600)?;
 
     bootout();
     // bootout returns before the old process is gone: retry briefly.
@@ -192,7 +212,6 @@ pub fn install() -> Result<(), String> {
             Err(_) => std::thread::sleep(Duration::from_millis(200)),
         }
     }
-    let sock = crate::paths::default_socket();
     let t = Instant::now();
     while std::os::unix::net::UnixStream::connect(&sock).is_err() {
         // First start can wait on macOS creating the app-group container.
@@ -215,7 +234,12 @@ pub fn install() -> Result<(), String> {
 pub fn uninstall() -> Result<(), String> {
     let home = home()?;
     bootout();
-    for p in [plist_path(&home), bin_path(&home)] {
+    // launchd leaves its socket file behind.
+    for p in [
+        plist_path(&home),
+        bin_path(&home),
+        crate::paths::default_socket(),
+    ] {
         match std::fs::remove_file(&p) {
             Ok(()) => println!("removed {}", p.display()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -238,11 +262,16 @@ mod tests {
     #[test]
     fn plist_points_at_the_installed_binary() {
         let home = Path::new("/Users/a&b");
-        let p = plist(&bin_path(home), &log_path(home));
+        let sock = Path::new("/Users/a&b/Library/Group Containers/T.ai.slyy/haven.sock");
+        let p = plist(&bin_path(home), &log_path(home), sock);
         assert!(p.contains(
             "<string>/Users/a&amp;b/Library/Application Support/Slyy Haven/bin/havend</string>"
         ));
         assert!(p.contains("<string>serve</string>"));
+        assert!(p.contains(
+            "<string>/Users/a&amp;b/Library/Group Containers/T.ai.slyy/haven.sock</string>"
+        ));
+        assert!(p.contains("<integer>384</integer>"));
         assert!(p.contains("<string>ai.slyy.havend</string>"));
         assert!(!p.contains("a&b"));
     }

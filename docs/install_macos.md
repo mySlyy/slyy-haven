@@ -30,8 +30,8 @@ Expect `Identifier=ai.slyy.havend`, `TeamIdentifier=W5FXZ96W6V`, `Authority=Deve
 
 - copies itself to `~/Library/Application Support/Slyy Haven/bin/havend` (0700)
 - writes `~/Library/LaunchAgents/ai.slyy.havend.plist` (0600): starts at login, restarts after a crash
-- loads the agent now and waits until the socket answers
-- socket `~/Library/Group Containers/W5FXZ96W6V.ai.slyy/haven.sock` (0600, shared with Slyy apps via the app group)
+- loads the agent now and waits until the socket answers (well under a second)
+- socket `~/Library/Group Containers/W5FXZ96W6V.ai.slyy/haven.sock` (0600, shared with Slyy apps via the app group); launchd creates and holds it, so apps can connect even while `havend` restarts after a crash (launchd waits at most 10 s between restarts)
 - log `~/Library/Logs/Slyy Haven/havend.log`
 
 No admin rights, nothing outside your home folder. Running `install` again with a newer `havend` replaces the binary and restarts the agent (that is the update path).
@@ -67,7 +67,7 @@ Trust the app key, not the name: `team:<TeamID>/<bundle id>` is a verified signa
 ```sh
 haven unpair                        # optional: deletes the device token from the Keychain (local only;
                                     #   revoke the device at Slyyd/DART as well)
-haven uninstall                     # unloads the agent, removes plist + binary
+haven uninstall                     # unloads the agent, removes plist, binary and socket file
 ```
 
 State (`~/Library/Application Support/Slyy Haven`: grants, pairing; no secrets), the socket folder and the log stay. Delete them by hand for a full removal.
@@ -77,8 +77,8 @@ State (`~/Library/Application Support/Slyy Haven`: grants, pairing; no secrets),
 | Symptom | Check |
 | --- | --- |
 | `haven status`: not running | `launchctl print gui/$(id -u)/ai.slyy.havend` (state, last exit code); the log |
-| `install` waits, then "does not answer" | first start can wait on macOS setting up the app-group folder; run `haven status` again after a few seconds |
-| CLI says the socket belongs to another user | `HAVEN_SOCKET` set in your shell points elsewhere; unset it |
+| `install` says "does not answer" | the log; `launchctl print gui/$(id -u)/ai.slyy.havend` (`last exit code`) |
+| CLI says the socket belongs to another user | `HAVEN_SOCKET` set in your shell points elsewhere; unset it (launchd itself shows as uid 0 and is accepted) |
 | An app sees "Haven not installed" | the app's Team ID / app group must match `W5FXZ96W6V.ai.slyy` |
 
 ## Security notes

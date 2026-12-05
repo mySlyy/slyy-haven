@@ -165,6 +165,8 @@ User guide: [`docs/install_macos.md`](docs/install_macos.md). Short: download th
 
 `havend install` (`crates/havend/src/install.rs`) copies the binary to `~/Library/Application Support/Slyy Haven/bin/havend`, writes `~/Library/LaunchAgents/ai.slyy.havend.plist` (absolute path, `RunAtLoad`, restart on crash, stderr to `~/Library/Logs/Slyy Haven/havend.log`) and loads it with `launchctl bootstrap gui/<uid>`. Debug builds refuse to install. `havend uninstall` reverses it; state and Keychain token stay.
 
+**launchd owns the socket** (`Sockets` in the plist, mode 0600; `server::listener` takes it with `launch_activate_socket`). macOS guards writes in the app-group container: a launchd-started `havend` that bound the socket itself blocked 3–18 s in `unlink` on the stale socket file. With socket activation, install-to-answer is ~0.4 s, apps can connect while `havend` restarts, and the CLI accepts uid 0 (launchd) as the socket's peer besides its own uid.
+
 **Linux (systemd user service).** No socket activation: `havend` binds its socket itself.
 
 ```sh

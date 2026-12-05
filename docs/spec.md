@@ -109,7 +109,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 ## Install, discovery, updates
 
 - macOS: one signed, notarized `havend` (daemon + CLI); `havend install` makes it a per-user launch agent
-  (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+); see `docs/install_macos.md`. Which app ships it to users is still open (P15).
+  (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+; launchd owns the socket); see `docs/install_macos.md`. Which app ships it to users is still open (P15).
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14);
   Linux `$XDG_RUNTIME_DIR/slyy-haven.sock`, else `/tmp/slyy-haven-<uid>/haven.sock` (0700, owner checked).
 - State: `~/Library/Application Support/Slyy Haven` (Linux `$XDG_DATA_HOME/slyy-haven`): `grants.json`,
