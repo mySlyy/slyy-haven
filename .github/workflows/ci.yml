@@ -173,6 +173,37 @@ jobs:
           scripts/size-check.sh "$APP/Contents/MacOS/havend" "$HAVEND_LIMIT_MACOS"
           scripts/bundle-size.sh "$APP" "$BUNDLE_LIMIT_MACOS"
 
+      # Runtime footprint (report only; spec target: havend idle <= 4 MB, <= 1 MB per stream).
+      # phys_footprint is what Activity Monitor shows as "Memory"; RSS for comparison.
+      - name: Footprint (havend + tray)
+        run: |
+          set -uo pipefail
+          T="$(mktemp -d)"
+          export HAVEN_SOCKET="$T/h.sock" HAVEN_DATA_DIR="$T/data"
+          mem() { # pid label
+            fp=$(footprint -p "$1" 2>/dev/null | awk '/phys_footprint:/ {print $2, $3; exit}')
+            rss=$(ps -o rss= -p "$1" | tr -d ' ')
+            echo "footprint: $2: phys_footprint ${fp:-n/a}, rss ${rss} KB" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+          "$APP/Contents/MacOS/havend" serve 2> "$T/havend.log" & D=$!
+          for _ in $(seq 50); do [ -S "$HAVEN_SOCKET" ] && break; sleep 0.1; done
+          sleep 2; mem $D "havend idle"
+          "$APP/Contents/MacOS/HavenTray" > "$T/tray.log" 2>&1 & TR=$!
+          sleep 10; mem $TR "tray idle (3 polls)"; mem $D "havend while tray polls"
+          python3 - <<'PY' & PY=$!
+          import json, os, socket, time
+          ss = []
+          for i in range(20):
+              s = socket.socket(socket.AF_UNIX); s.connect(os.environ["HAVEN_SOCKET"])
+              s.sendall(b'{"jsonrpc":"2.0","id":1,"method":"haven/initialize","params":{"protocol":"haven.v1"}}\n')
+              ss.append(s)
+          time.sleep(20)
+          PY
+          sleep 4; mem $D "havend with 20 app connections"
+          kill $PY $TR $D 2>/dev/null; wait 2>/dev/null
+          du -sk "$T/data" | awk '{print "footprint: state dir " $1 " KB"}' | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/bundle-size.sh "$APP" "$BUNDLE_LIMIT_MACOS" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Zip app
         run: ditto -c -k --keepParent "$APP" "SlyyHaven-macos-arm64.zip"
       - uses: actions/upload-artifact@v4
