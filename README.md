@@ -147,7 +147,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 ## Release signing (macOS)
 
 The `macos` CI job signs the app when these are set in the GitHub repo settings: `havend`
-(identifier `ai.slyy.havend`), then the tray and `Slyy Haven.app` (`ai.slyy.haven`), all with
+(identifier `ai.slyy.havend`), then the tray and `SlyyHaven.app` (`ai.slyy.haven`), all with
 hardened runtime; it notarizes and staples the zipped app. Nothing secret lives in the repo.
 
 | Kind | Name | Value |
@@ -173,10 +173,10 @@ development and CI. Windows comes later.
 
 ```sh
 scripts/bundle-macos.sh --target aarch64-apple-darwin     # or x86_64-apple-darwin
-# -> target/aarch64-apple-darwin/bundle/Slyy Haven.app, prints the installed size
+# -> target/aarch64-apple-darwin/bundle/SlyyHaven.app, prints the installed size
 ```
 
-`Slyy Haven.app/Contents`:
+`SlyyHaven.app/Contents`:
 
 | Path | What |
 | --- | --- |

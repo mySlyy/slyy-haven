@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build "Slyy Haven.app": the tray app (Swift/AppKit) with havend inside and the
+# Build "SlyyHaven.app": the tray app (Swift/AppKit) with havend inside and the
 # launch agent plist that runs it.
 #
 # usage: scripts/bundle-macos.sh [--target aarch64-apple-darwin|x86_64-apple-darwin]
@@ -41,7 +41,7 @@ case "$target" in
 esac
 out="${out:-$root/target/$target/bundle}"
 src="$root/macos/HavenTray"
-app="$out/Slyy Haven.app"
+app="$out/SlyyHaven.app"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n1)"
 
 # 1. havend
