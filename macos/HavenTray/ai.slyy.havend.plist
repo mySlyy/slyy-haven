@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Haven daemon as a per-user launch agent. Registered by the tray app with
+     SMAppService.agent(plistName: "ai.slyy.havend.plist"); BundleProgram is
+     relative to the app bundle, so the agent follows the app when it moves. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>ai.slyy.havend</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/havend</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>havend</string>
+		<string>serve</string>
+	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>ai.slyy.haven</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<!-- Restart only after a crash: a clean exit (e.g. "already running"
+	     because another havend serves the socket) must not loop. -->
+	<key>KeepAlive</key>
+	<dict>
+		<key>Crashed</key>
+		<true/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+</dict>
+</plist>

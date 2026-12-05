@@ -1,0 +1,25 @@
+# Slyy Haven daemon as a systemd user service.
+#
+#   install -Dm755 target/release/havend ~/.local/bin/havend
+#   install -Dm644 packaging/linux/slyy-havend.service ~/.config/systemd/user/slyy-havend.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now slyy-havend.service
+#
+# The socket is $XDG_RUNTIME_DIR/slyy-haven.sock (systemd sets XDG_RUNTIME_DIR for
+# user services). No socket activation: havend binds the socket itself.
+# Installed elsewhere? Change ExecStart (e.g. /usr/bin/havend for a package).
+[Unit]
+Description=Slyy Haven (local AI conduit for Slyy apps)
+Documentation=https://github.com/mySlyy/slyy-haven
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/havend serve
+Restart=on-failure
+RestartSec=5
+# Haven stores no secrets; keep the unit lean and private.
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
