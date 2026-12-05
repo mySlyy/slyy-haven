@@ -109,7 +109,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 ## Install, discovery, updates
 
-- macOS: `Slyy Haven.app` holds `havend` (daemon + CLI) and the tray app; `havend` runs as a launch agent
+- macOS: `SlyyHaven.app` holds `havend` (daemon + CLI) and the tray app; `havend` runs as a launch agent
   (SMAppService, macOS 13+) once the user turns it on in the tray; off by default. Any Slyy app may install it; the others reuse it (P15 open).
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14);
   Linux `$XDG_RUNTIME_DIR/slyy-haven.sock`, else `/tmp/slyy-haven-<uid>/haven.sock` (0700, owner checked).

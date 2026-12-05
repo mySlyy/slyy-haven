@@ -13,7 +13,7 @@ env:
   # Current gate for the daemon binary (bytes). Tightened per phase; see README.
   HAVEND_LIMIT_LINUX: "524288"   # 512 KB
   HAVEND_LIMIT_MACOS: "524288"   # 512 KB
-  # Installed size of Slyy Haven.app (tray + havend + plists + strings): 1 MB soft, 1.1 MB hard.
+  # Installed size of SlyyHaven.app (tray + havend + plists + strings): 1 MB soft, 1.1 MB hard.
   BUNDLE_LIMIT_MACOS: "1153434"  # 1.1 MB
 
 jobs:
@@ -84,7 +84,7 @@ jobs:
     env:
       HAVEN_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       HAS_SIGNING: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
-      APP: target/aarch64-apple-darwin/bundle/Slyy Haven.app
+      APP: target/aarch64-apple-darwin/bundle/SlyyHaven.app
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -93,7 +93,7 @@ jobs:
       - run: scripts/size-check.sh target/aarch64-apple-darwin/release/havend "$HAVEND_LIMIT_MACOS"
 
       # Tray app + havend + launch agent; gate on the installed size (sum of file bytes).
-      - name: Bundle Slyy Haven.app
+      - name: Bundle SlyyHaven.app
         run: |
           xcrun swiftc --version
           scripts/bundle-macos.sh --target aarch64-apple-darwin --no-cargo --limit "$BUNDLE_LIMIT_MACOS"
