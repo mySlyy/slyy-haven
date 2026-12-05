@@ -89,6 +89,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
+      # Hub spec 003 step 3: debug havend for consumer CI (Mailr, ...). Debug builds
+      # admit unsigned peers and take HAVEN_TEST_KEYSTORE_DIR; never shipped. The
+      # smoke runs it as an unsigned app would, so it runs even with a Team ID set.
+      - name: Debug havend (consumer CI artifact)
+        run: |
+          cargo build -p havend --target aarch64-apple-darwin
+          scripts/smoke_debug_havend.py target/aarch64-apple-darwin/debug/havend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: havend-debug-macos-arm64
+          path: target/aarch64-apple-darwin/debug/havend
       - run: cargo build --release --target aarch64-apple-darwin
       - run: scripts/size-check.sh target/aarch64-apple-darwin/release/havend "$HAVEND_LIMIT_MACOS"
 
