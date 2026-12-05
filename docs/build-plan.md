@@ -27,7 +27,7 @@ the model calls, agent runs and data fetching.
 | Generated haven.v1 / RACP types | ~30 | from the hub contracts |
 | CLI | 20 | same binary |
 | **Daemon** | **~640** | |
-| Tray app (Swift/AppKit; Win32 on Windows) | 160 | no SwiftUI; Swift runtime is in the OS |
+| ~~Tray app (Swift/AppKit; Win32 on Windows)~~ | ~~160~~ | removed 2026-12-05 (spec decision log) |
 | Strings EN/DE, icon, plists | 40 | |
 | **Installed** | **~840** | |
 

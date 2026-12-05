@@ -36,7 +36,7 @@ Non-goals
 ## Architecture
 
 ```
-Slyy Desktop · Mailr · Shot · Haven tray / CLI
+Slyy Desktop · Mailr · Shot · haven CLI
         │  haven.v1 (JSON-RPC 2.0, local socket 0600, peer identity from the OS)
         ▼
    Slyy Haven (havend): app identity · grants · Slyyd link · folder sync
@@ -59,8 +59,7 @@ Haven talks only to Slyyd, never to Pi-Host directly.
 | Slyy Desktop (gateway build) | Agent sessions and runs on Pi-Host through Haven (hub ADR 0003); write confirms | |
 | Slyy-Mailr | `assist/*` (haven.v1.1, hub ADR 0008) with read-only app tools; `chat/stream` for one-shot calls | Holds its own mail credentials |
 | Slyy-Shot | `chat/stream` class vision (once RACP has image parts, hub spec 001) | |
-| Haven tray app (macOS menu bar; Windows later) | Consent prompts, grants, pairing, status | Approves through the bundled CLI, so it counts as Haven itself |
-| haven CLI | Development, CI, pairing | Same binary as the daemon |
+| haven CLI | Consent decisions, grants, pairing, status, install (macOS) | Same binary as the daemon, so it counts as Haven itself. The tray app was removed on 2026-12-05 |
 | Mobile apps | HavenKit inside each app (P3 open) | iOS allows no shared daemon |
 
 ## Functional requirements
@@ -68,10 +67,10 @@ Haven talks only to Slyyd, never to Pi-Host directly.
 | ID | Requirement | Status |
 | --- | --- | --- |
 | I1 | Identify every caller from the OS: same uid; macOS audit token → code signature against the Slyy Team ID; Linux exe path. Release builds with a Team ID admit only verified Slyy apps | Done |
-| G1 | First request creates a consent request; the user decides in Haven's own UI; `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (tray app: see README) |
+| G1 | First request creates a consent request; the user decides with Haven's CLI (`haven grants approve|deny`); `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (CLI only) |
 | G2 | Grants per app (classes, agent); revoke takes effect on the next call; `grants.json` 0600 | Done |
 | G3 | Org policy can only narrow grants | Later |
-| H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend` / `ai.slyy.haven`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |
+| H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |
 | L1 | Pair with Slyyd by QR / code (`ppt1.` → `connection/pair` → `pdt1.` in the OS keystore), roles controller + approver, never the terminal scope (hub ADR 0005, 0007) | Phase 3 |
 | L2 | RACP link: one I/O thread, write queue, `connection/initialize`, 25 s ping, reconnect with backoff, close 4401 → `repair_needed` | Phase 3 |
 | L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only | Phase 3 |
@@ -93,8 +92,8 @@ notifications are in the README. A client asks for `haven.v1` or `haven.v1.N`; a
 
 **First use (Shot):** Shot connects to the socket in the shared app-group container and calls
 `haven/initialize` → Haven reads Shot's identity from the socket peer → `grants/request {classes:["vision"]}`
-→ `pending` + `request_id` → the tray shows "Slyy Shot wants to use AI models (vision)", leading with the
-verified app key → Allow → `grants/decided` to Shot.
+→ `pending` + `request_id` → the user sees it in `haven grants list` (and the log), leading with the
+verified app key → `haven grants approve <id>` → `grants/decided` to Shot.
 
 **Pairing:** the owner's desktop (or org policy) shows a QR `{"slyy":1,"url","token","exp","spki","spki_next"}`
 → `haven pair <code>` → Haven connects to the DART, checks the pin, calls `connection/pair` with the `ppt1.`
@@ -109,8 +108,8 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 ## Install, discovery, updates
 
-- macOS: `SlyyHaven.app` holds `havend` (daemon + CLI) and the tray app; `havend` runs as a launch agent
-  (SMAppService, macOS 13+) once the user turns it on in the tray; off by default. Any Slyy app may install it; the others reuse it (P15 open).
+- macOS: one signed, notarized `havend` (daemon + CLI); `havend install` makes it a per-user launch agent
+  (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+; launchd owns the socket); see `docs/install_macos.md`. Which app ships it to users is still open (P15).
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14);
   Linux `$XDG_RUNTIME_DIR/slyy-haven.sock`, else `/tmp/slyy-haven-<uid>/haven.sock` (0700, owner checked).
 - State: `~/Library/Application Support/Slyy Haven` (Linux `$XDG_DATA_HOME/slyy-haven`): `grants.json`,
@@ -133,9 +132,9 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 | Measure | Target |
 | --- | --- |
-| Installed per architecture | ≤ 1 MB soft cap, CI fails above 1.1 MB (plan ~840 KB incl. tray) |
+| Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `havend` alone (~0.45 MB) |
 | `havend` binary | CI gate 512 KB today (471,616 B on Linux x86-64 on 2026-12-04) |
-| Memory idle / per stream | ≤ 4 MB / ≤ 1 MB |
+| Memory idle / per stream | < 2 MB idle (CI gate, decision 2026-12-05) / ≤ 1 MB; in use ~3.8 MB on CI after the first signature check (open) |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
 | Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
 | Platforms | macOS 13+ (Apple silicon first), Linux x86-64/arm64, Windows 10+ later, mobile via HavenKit |
@@ -157,8 +156,10 @@ scope). Self-update feed format is not in the register yet.
 | 2026-11-27 | Haven is a conduit only; data fetching and document extraction happen in Slyyd |
 | 2026-11-28 | Mailr holds its own mail credentials; Slyyd holds MCP auth and provider keys |
 | 2026-11-28 | Model calls go through Slyyd only; OpenAI-compatible endpoint dropped |
-| 2026-11-28 | Users control Haven through a tray app; the CLI remains for development and CI |
+| 2026-11-28 | Users control Haven through a tray app; the CLI remains for development and CI (superseded 2026-12-05) |
 | 2026-11-28 | One-way folder sync, files over 25 MB skipped, per-folder grant period |
 | 2026-11-30 | Hub ADR 0005: pairing, `pdt1.` token in the OS keystore (supersedes "no keystore"), SPKI pins, one Team ID |
 | 2026-12-03 | Hub ADR 0008: app assistants run on Pi-Host; haven.v1.1 `assist/*`, `app_tools/call` |
 | 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions |
+| 2026-12-05 | Tray app removed (saves ~8.6 MB RAM, ~185 KB disk); macOS ships `havend` alone, signed + notarized, self-installing launch agent; consent via CLI. Supersedes 2026-11-28 "tray app" |
+| 2026-12-05 | `havend` idle memory < 2 MB (CI gate) |

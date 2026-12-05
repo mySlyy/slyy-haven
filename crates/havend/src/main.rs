@@ -1,9 +1,12 @@
 //! `havend` runs the daemon; the same binary called `haven` (or `havend <cmd>`)
-//! is the CLI. One binary keeps the install small.
+//! is the CLI, and on macOS its own installer (`install.rs`). One binary keeps
+//! the install small; there is no app bundle and no tray (removed 2026-12-05).
 //!
 //! Haven's only secret is its own RACP device token, kept in the OS
 //! keystore (hub ADR 0005, P2): no provider keys, no passwords.
 
+#[cfg(target_os = "macos")]
+mod install;
 mod keystore;
 mod link;
 mod net;
@@ -21,6 +24,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage: haven status | version | socket | doctor
+       haven install | uninstall                (macOS: per-user launch agent)
        haven grants [list]
        haven grants approve|deny <request_id>
        haven grants revoke <app>
@@ -45,6 +49,14 @@ fn main() -> ExitCode {
             Ok(())
         }
         (_, ["doctor"]) => doctor(),
+        #[cfg(target_os = "macos")]
+        (_, ["install"]) => install::install(),
+        #[cfg(target_os = "macos")]
+        (_, ["uninstall"]) => install::uninstall(),
+        #[cfg(not(target_os = "macos"))]
+        (_, ["install" | "uninstall"]) => {
+            Err("Linux: use the systemd user unit in packaging/linux".into())
+        }
         (_, ["grants"]) | (_, ["grants", "list"]) => admin("grants/list", Value::Obj(Vec::new())),
         (_, ["grants", verb @ ("approve" | "deny"), id]) => admin(
             "grants/decide",
@@ -95,7 +107,7 @@ fn serve() -> ExitCode {
         }
     };
     let path = paths::socket_path();
-    let listener = match server::bind(&path) {
+    let listener = match server::listener(&path) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("havend: cannot bind {}: {e}", path.display());
@@ -136,9 +148,11 @@ impl Client {
         let s = UnixStream::connect(&path)
             .map_err(|e| format!("not running ({}: {e})", path.display()))?;
         // Only talk to a daemon of this user: a socket another user created
-        // first must not receive our approvals or config.
+        // first must not receive our approvals or config. uid 0 is launchd,
+        // which listens on the macOS agent's socket (socket activation) and
+        // reports as the peer; root can act as any user anyway.
         let server = peer::identify(&s).map_err(|e| e.to_string())?;
-        if server.uid != peer::own_uid() {
+        if server.uid != peer::own_uid() && server.uid != 0 {
             return Err(format!(
                 "{} belongs to another user (uid {})",
                 path.display(),
