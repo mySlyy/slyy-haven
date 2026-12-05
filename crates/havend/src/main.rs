@@ -49,6 +49,9 @@ fn main() -> ExitCode {
             Ok(())
         }
         (_, ["doctor"]) => doctor(),
+        // Internal: the daemon's isolated signature check (peer.rs).
+        #[cfg(target_os = "macos")]
+        (_, ["verify-peer", token]) => peer::verify_peer_cmd(token),
         #[cfg(target_os = "macos")]
         (_, ["install"]) => install::install(),
         #[cfg(target_os = "macos")]
@@ -151,12 +154,12 @@ impl Client {
         // first must not receive our approvals or config. uid 0 is launchd,
         // which listens on the macOS agent's socket (socket activation) and
         // reports as the peer; root can act as any user anyway.
-        let server = peer::identify(&s).map_err(|e| e.to_string())?;
-        if server.uid != peer::own_uid() && server.uid != 0 {
+        let uid = peer::identify_uid(&s).map_err(|e| e.to_string())?;
+        if uid != peer::own_uid() && uid != 0 {
             return Err(format!(
                 "{} belongs to another user (uid {})",
                 path.display(),
-                server.uid
+                uid
             ));
         }
         let r = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);

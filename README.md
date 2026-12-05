@@ -143,9 +143,11 @@ TLS glue, identity, grants). `havend` is the whole install on macOS (no app bund
 
 ## Memory
 
-`havend` idle must stay under 2 MB (phys_footprint, what Activity Monitor shows): CI gate `HAVEND_MEM_IDLE_KB`, `scripts/footprint_check.py`. The first connecting app costs a one-time ~2 MB in a Developer ID build (Security framework signature check; freed heap stays dirty), so in use it sits near 3.8 MB on CI; the script reports that figure. Open: run the check in a short-lived child process to keep in-use under 2 MB too.
+`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use: CI gates `HAVEND_MEM_IDLE_KB`, `HAVEND_MEM_IN_USE_KB` (after 5 app connections), `scripts/footprint_check.py`, on the signed binary.
 
-CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`).
+The code-signature check of a connecting app runs in a child process (`havend verify-peer <audit token>`, `peer.rs` `isolated_identity`): one Developer ID check (Security framework, certificate chain) used to leave ~2 MB of dirty heap in the daemon for good (3.5–4.2 MB in use); now that memory leaves with the child. Cost: one short process per connecting app. Fails closed: spawn error, 5 s timeout or bad output = unverified (refused with a Team ID). The child's answer is hex-encoded, since the peer chooses its own identifier. The CLI checks only the daemon's uid (`identify_uid`), no child.
+
+CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`). macOS arm64 file size moves in 16 KB steps (Mach-O segments are page-aligned): 560 B more code (isolated signature check) crossed a page and showed as +16 KB; compare `size -m` (`__text`) for the real cost.
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
 
 ## Layout
