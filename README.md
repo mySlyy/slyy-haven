@@ -5,7 +5,7 @@ One small local service on the user's devices: the only conduit from Slyy apps
 runs agents and fetches data. Apps talk to Haven over a local socket (`haven.v1`,
 JSON-RPC 2.0). Haven decides which app may do what, and stores no secrets.
 
-Spec and build plan: the "Slyy Haven — functional spec" doc, tab "Build plan (< 1 MB)".
+Spec, build plan and reviews: [`docs/spec.md`](docs/spec.md), [`docs/build-plan.md`](docs/build-plan.md), [`docs/CRIE/`](docs/CRIE/). Cross-repo decisions: the hub ([mySlyy/.github](https://github.com/mySlyy/.github)) `docs/adr/` and `docs/decisions_open.md`.
 
 ## Architecture
 
