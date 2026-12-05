@@ -1,8 +1,11 @@
 //! `havend` runs the daemon; the same binary called `haven` (or `havend <cmd>`)
 //! is the CLI. One binary keeps the install small.
 //!
-//! Haven holds no secrets: no keystore, no provider keys, no passwords.
+//! Haven's only secret is its own RACP device token, kept in the OS
+//! keystore (hub ADR 0005, P2): no provider keys, no passwords.
 
+mod keystore;
+mod link;
 mod net;
 mod paths;
 mod peer;
@@ -22,6 +25,8 @@ const USAGE: &str = "usage: haven status | version | socket | doctor
        haven grants approve|deny <request_id>
        haven grants revoke <app>
        haven config slyyd <host:port>|none
+       haven pair '<pairing code>' [wss://<host>/v1/racp/ws]
+       haven unpair
        havend [serve]";
 
 fn main() -> ExitCode {
@@ -57,6 +62,12 @@ fn main() -> ExitCode {
         (_, ["config", "slyyd", hp]) => {
             admin("config/set", Value::obj([("slyyd", Value::str(*hp))]))
         }
+        (_, ["pair", code]) => admin("link/pair", Value::obj([("code", Value::str(*code))])),
+        (_, ["pair", code, url]) => admin(
+            "link/pair",
+            Value::obj([("code", Value::str(*code)), ("url", Value::str(*url))]),
+        ),
+        (_, ["unpair"]) => admin("link/unpair", Value::Obj(Vec::new())),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -96,7 +107,14 @@ fn serve() -> ExitCode {
         env!("CARGO_PKG_VERSION"),
         path.display()
     );
-    match server::serve(listener, st) {
+    let link = match link::Link::new(st.clone()).and_then(|l| l.spawn().map(|()| l)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("havend: cannot start the Slyyd link: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match server::serve(listener, st, link) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("havend: {e}");
@@ -184,15 +202,41 @@ fn doctor() -> Result<(), String> {
     );
     let st = state::State::load(paths::data_dir()).map_err(|e| e.to_string())?;
     println!("apps with grants: {}", st.grants.apps.len());
-    match &st.slyyd {
-        None => println!("slyyd: not configured (haven config slyyd <host:port>)"),
-        Some(s) => {
-            // Short timeout: a silent endpoint must not hang doctor.
-            match net::connect(&s.host, s.port, true, std::time::Duration::from_secs(10)) {
-                Ok(_) => println!("slyyd: {s} reachable, TLS ok"),
-                Err(e) => println!("slyyd: {s} not reachable: {e}"),
+    // Whether a token exists, never its value.
+    let token = match keystore::get(keystore::DEVICE_TOKEN) {
+        Ok(Some(_)) => "present",
+        Ok(None) => "none",
+        Err(_) => "keystore not readable",
+    };
+    println!("device token: {token} ({})", keystore::backend());
+    match &st.paired {
+        None => println!("pairing: unpaired (haven pair '<code>')"),
+        Some(p) => println!(
+            "pairing: {} device {} spki {}",
+            p.url,
+            p.device_id,
+            if p.spki.is_some() {
+                "pinned"
+            } else {
+                "not pinned (WebPKI only)"
             }
+        ),
+    }
+    if let Some(s) = &st.slyyd {
+        let note = if st.paired.is_some() {
+            " (unused: pairing wins)"
+        } else {
+            ""
+        };
+        println!("slyyd override: {s}{note}");
+    }
+    // Live link state from the running daemon.
+    match Client::connect().and_then(|mut c| c.call("link/status", Value::Obj(Vec::new()))) {
+        Ok(v) => {
+            let state = v.get("state").and_then(Value::as_str).unwrap_or("unknown");
+            println!("link: {state}");
         }
+        Err(e) => println!("link: daemon {e}"),
     }
     Ok(())
 }

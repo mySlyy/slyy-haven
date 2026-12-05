@@ -35,4 +35,10 @@ path = "fuzz_targets/grants.rs"
 test = false
 doc = false
 
+[[bin]]
+name = "ws"
+path = "fuzz_targets/ws.rs"
+test = false
+doc = false
+
 [workspace]

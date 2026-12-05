@@ -36,11 +36,31 @@ extern "C" {
     fn SSLRead(ctx: SSLContextRef, data: *mut c_void, len: usize, done: *mut usize) -> OSStatus;
     fn SSLWrite(ctx: SSLContextRef, data: *const c_void, len: usize, done: *mut usize) -> OSStatus;
     fn SSLClose(ctx: SSLContextRef) -> OSStatus;
+    fn SSLGetBufferedReadSize(ctx: SSLContextRef, size: *mut usize) -> OSStatus;
+    fn SSLCopyPeerTrust(ctx: SSLContextRef, trust: *mut *const c_void) -> OSStatus;
+    fn SecTrustGetCertificateAtIndex(trust: *const c_void, ix: isize) -> *const c_void;
+    fn SecCertificateCopyKey(cert: *const c_void) -> *const c_void;
+    fn SecKeyCopyExternalRepresentation(
+        key: *const c_void,
+        err: *mut *const c_void,
+    ) -> *const c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFRelease(cf: *const c_void);
+    fn CFDataGetBytePtr(d: *const c_void) -> *const u8;
+    fn CFDataGetLength(d: *const c_void) -> isize;
+}
+
+/// Owns one CF object (released on drop; null is allowed).
+struct Cf(*const c_void);
+impl Drop for Cf {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) }
+        }
+    }
 }
 
 unsafe extern "C" fn io_read(
@@ -124,6 +144,50 @@ impl Tls {
                 }
             }
         }
+    }
+
+    /// DER SubjectPublicKeyInfo of the server's leaf certificate. Security
+    /// exports the bare key (EC point or PKCS#1), so the SPKI is rebuilt.
+    pub fn peer_spki(&self) -> io::Result<Vec<u8>> {
+        let fail = |m: &str| io::Error::other(format!("peer key: {m}"));
+        unsafe {
+            let mut trust = std::ptr::null();
+            if SSLCopyPeerTrust(self.ctx, &mut trust) != NO_ERR || trust.is_null() {
+                return Err(fail("no peer trust"));
+            }
+            let trust = Cf(trust);
+            let cert = SecTrustGetCertificateAtIndex(trust.0, 0); // not owned
+            if cert.is_null() {
+                return Err(fail("no leaf certificate"));
+            }
+            let key = Cf(SecCertificateCopyKey(cert));
+            if key.0.is_null() {
+                return Err(fail("unsupported key"));
+            }
+            let data = Cf(SecKeyCopyExternalRepresentation(
+                key.0,
+                std::ptr::null_mut(),
+            ));
+            if data.0.is_null() {
+                return Err(fail("key not exportable"));
+            }
+            let raw = std::slice::from_raw_parts(
+                CFDataGetBytePtr(data.0),
+                CFDataGetLength(data.0) as usize,
+            );
+            haven_core::link::spki_from_raw(raw).ok_or_else(|| fail("unsupported key type"))
+        }
+    }
+
+    /// Decrypted bytes buffered inside SecureTransport (not visible to poll()).
+    pub fn pending(&self) -> usize {
+        let mut n = 0usize;
+        unsafe { SSLGetBufferedReadSize(self.ctx, &mut n) };
+        n
+    }
+
+    pub fn socket(&self) -> &TcpStream {
+        &self.sock
     }
 }
 

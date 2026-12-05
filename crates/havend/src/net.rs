@@ -13,6 +13,24 @@ pub enum Conn {
     Plain(TcpStream),
 }
 
+impl Conn {
+    /// Bytes already decrypted and buffered in the TLS layer: poll() on the
+    /// socket does not see them.
+    pub fn pending(&self) -> usize {
+        match self {
+            Conn::Tls(t) => t.pending(),
+            Conn::Plain(_) => 0,
+        }
+    }
+
+    pub fn socket(&self) -> &TcpStream {
+        match self {
+            Conn::Tls(t) => t.socket(),
+            Conn::Plain(s) => s,
+        }
+    }
+}
+
 impl Read for Conn {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         match self {
@@ -35,6 +53,20 @@ impl Write for Conn {
             Conn::Plain(s) => s.flush(),
         }
     }
+}
+
+/// Read a response head byte by byte, so nothing after it (TLS records,
+/// WebSocket frames) is buffered away.
+pub fn read_head<R: Read>(r: &mut R) -> io::Result<http::Head> {
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > http::MAX_HEAD || r.read(&mut b)? == 0 {
+            return Err(io::Error::other("connection closed in response head"));
+        }
+        head.push(b[0]);
+    }
+    http::read_head(&mut BufReader::new(&head[..]))
 }
 
 fn tcp(host: &str, port: u16, read_timeout: Duration) -> io::Result<TcpStream> {
@@ -106,16 +138,7 @@ pub fn connect(host: &str, port: u16, tls: bool, read_timeout: Duration) -> io::
             let mut s = tcp(&p.host, p.port, read_timeout)?;
             let target = format!("{host}:{port}");
             write!(s, "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n")?;
-            // Read the reply head byte by byte so no TLS bytes are buffered away.
-            let mut head = Vec::new();
-            let mut b = [0u8; 1];
-            while !head.ends_with(b"\r\n\r\n") {
-                if head.len() > http::MAX_HEAD || s.read(&mut b)? == 0 {
-                    return Err(io::Error::other("proxy closed during CONNECT"));
-                }
-                head.push(b[0]);
-            }
-            let h = http::read_head(&mut BufReader::new(&head[..]))?;
+            let h = read_head(&mut s)?;
             if h.status != 200 {
                 return Err(io::Error::other(format!(
                     "proxy refused CONNECT: {}",

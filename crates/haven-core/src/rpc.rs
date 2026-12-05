@@ -48,7 +48,9 @@ pub fn parse_request(line: &str) -> Result<Request, (Value, RpcError)> {
         json::parse(line).map_err(|e| (Value::Null, RpcError::new(code::PARSE_ERROR, e.msg)))?;
     let id = match v.get("id") {
         None => None,
-        Some(id @ (Value::Str(_) | Value::Num(_) | Value::Null)) => Some(id.clone()),
+        Some(id @ (Value::Str(_) | Value::Num(_) | Value::Dec(_) | Value::Null)) => {
+            Some(id.clone())
+        }
         Some(_) => return Err((Value::Null, RpcError::new(code::INVALID_REQUEST, "bad id"))),
     };
     let reply_id = id.clone().unwrap_or(Value::Null);

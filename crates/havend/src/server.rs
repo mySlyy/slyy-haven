@@ -1,18 +1,22 @@
 //! Socket server: blocking I/O, one thread per connection (plan: no async runtime).
 //!
-//! Haven is a conduit: model calls and agent runs go to Slyyd (phase 3).
-//! This layer owns the local part: who the caller is, and what it may do.
+//! Haven is a conduit: model calls and agent runs go to Slyyd over the RACP
+//! link (`link.rs`). This layer owns the local part: who the caller is, and
+//! what it may do. Grants are checked before anything reaches the link.
 
+use crate::link::{self, Link};
 use crate::peer::{self, Peer};
 use crate::state::{self, Shared, Slyyd, Writer};
 use haven_core::grants::{Ask, Decision, CLASSES, DENY_COOLDOWN_SECS};
 use haven_core::json::Value;
+use haven_core::link as hl;
 use haven_core::proto::{self, method, notification, DecodeError, ModelClass};
 use haven_core::rpc::{self, code, Request, RpcError};
 use std::io::{BufReader, BufWriter};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,7 +57,7 @@ fn admitted(p: &Peer) -> bool {
     true
 }
 
-pub fn serve(listener: UnixListener, st: Shared) -> std::io::Result<()> {
+pub fn serve(listener: UnixListener, st: Shared, link: Arc<Link>) -> std::io::Result<()> {
     for conn in listener.incoming() {
         let stream = match conn {
             Ok(s) => s,
@@ -65,6 +69,7 @@ pub fn serve(listener: UnixListener, st: Shared) -> std::io::Result<()> {
             }
         };
         let st = st.clone();
+        let link = link.clone();
         // Identify the caller on its own thread: a slow signature check must
         // not hold up other connections.
         let spawned = std::thread::Builder::new()
@@ -86,7 +91,12 @@ pub fn serve(listener: UnixListener, st: Shared) -> std::io::Result<()> {
                         return;
                     }
                 };
-                if let Err(e) = handle(stream, peer, st) {
+                static CONN: AtomicU64 = AtomicU64::new(0);
+                let conn = CONN.fetch_add(1, Ordering::Relaxed);
+                let r = handle(stream, peer, &st, &link, conn);
+                // Streams of a closed app are cancelled at Slyyd.
+                link.app_gone(conn);
+                if let Err(e) = r {
                     eprintln!("havend: connection: {e}");
                 }
             });
@@ -102,13 +112,20 @@ struct Session {
     app: String,
     haven: bool,
     w: Writer,
+    conn: u64,
 }
 
 fn send(w: &Writer, msg: &str) -> std::io::Result<()> {
     rpc::write_message(&mut *w.lock().unwrap(), msg)
 }
 
-fn handle(stream: UnixStream, peer: Peer, st: Shared) -> std::io::Result<()> {
+fn handle(
+    stream: UnixStream,
+    peer: Peer,
+    st: &Shared,
+    link: &Arc<Link>,
+    conn: u64,
+) -> std::io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let mut r = BufReader::new(stream.try_clone()?);
     let mut s = Session {
@@ -116,6 +133,7 @@ fn handle(stream: UnixStream, peer: Peer, st: Shared) -> std::io::Result<()> {
         app: peer.app_key(),
         haven: peer.is_haven(),
         w: Arc::new(Mutex::new(BufWriter::new(stream))),
+        conn,
     };
     let mut buf = Vec::new();
     while let Some(line) = rpc::read_message(&mut r, &mut buf)? {
@@ -126,10 +144,12 @@ fn handle(stream: UnixStream, peer: Peer, st: Shared) -> std::io::Result<()> {
             Err((id, e)) => Some(rpc::error(id, e)),
             Ok(req) => {
                 let id = req.id.clone();
-                let out = dispatch(&mut s, &peer, &st, req);
-                id.map(|id| match out {
-                    Ok(v) => rpc::result(id, v),
-                    Err(e) => rpc::error(id, e),
+                let out = dispatch(&mut s, &peer, st, link, req);
+                // Ok(None): the link answers once Slyyd did.
+                id.and_then(|id| match out {
+                    Ok(Some(v)) => Some(rpc::result(id, v)),
+                    Ok(None) => None,
+                    Err(e) => Some(rpc::error(id, e)),
                 })
             }
         };
@@ -176,16 +196,48 @@ fn haven_only(s: &Session) -> Result<(), RpcError> {
     }
 }
 
-fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<Value, RpcError> {
+fn dispatch(
+    s: &mut Session,
+    peer: &Peer,
+    st: &Shared,
+    link: &Arc<Link>,
+    req: Request,
+) -> Result<Option<Value>, RpcError> {
     if req.method == method::HAVEN_INITIALIZE {
-        return initialize(s, peer, st, &req.params);
+        return initialize(s, peer, st, &req.params).map(Some);
     }
-    let Some(name) = s.name.clone() else {
+    if s.name.is_none() {
         return Err(RpcError::new(
             code::NOT_INITIALIZED,
             "call haven/initialize first",
         ));
-    };
+    }
+    let p = &req.params;
+    match req.method.as_str() {
+        method::CHAT_STREAM => {
+            // A notification has no id to answer with a stream id: ignored.
+            let Some(id) = req.id else { return Ok(None) };
+            chat_stream(s, st, link, id, p).map(|()| None)
+        }
+        method::CHAT_CANCEL => {
+            let p = params(proto::ChatCancelParams::from_json(p))?;
+            Ok(link.cancel(s.conn, &s.w, req.id, &p.stream_id))
+        }
+        method::LINK_STATUS => Ok(Some(link.status().to_json())),
+        method::LINK_PAIR => {
+            haven_only(s)?;
+            link_pair(st, link, p).map(Some)
+        }
+        method::LINK_UNPAIR => {
+            haven_only(s)?;
+            link_unpair(st, link).map(Some)
+        }
+        _ => dispatch_now(s, st, &req).map(Some),
+    }
+}
+
+fn dispatch_now(s: &mut Session, st: &Shared, req: &Request) -> Result<Value, RpcError> {
+    let name = s.name.clone().unwrap_or_default();
     let p = &req.params;
     match req.method.as_str() {
         method::MODELS_LIST => Ok(models_list(s, st)),
@@ -224,8 +276,8 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
         }
         method::CONFIG_GET => {
             haven_only(s)?;
-            let g = st.lock().unwrap();
-            let slyyd = g.slyyd.as_ref().map(Slyyd::to_string);
+            // The endpoint in effect: a pairing wins over the override.
+            let slyyd = st.lock().unwrap().endpoint();
             Ok(proto::ConfigGetResult { slyyd }.to_json())
         }
         method::CONFIG_SET => {
@@ -239,13 +291,6 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
             st.lock().unwrap().set_slyyd(v).map_err(io_err)?;
             Ok(Value::obj([("saved", Value::Bool(true))]))
         }
-        method::CHAT_STREAM => chat_stream(s, st, p),
-        method::CHAT_CANCEL => {
-            let p = params(proto::ChatCancelParams::from_json(p))?;
-            // No stream is ever started before phase 3, so every id is unknown or finished.
-            let _ = p.stream_id;
-            Ok(Value::obj([("cancelled", Value::Bool(false))]))
-        }
         _ => Err(RpcError::new(
             code::METHOD_NOT_FOUND,
             format!("unknown method {}", req.method),
@@ -253,7 +298,13 @@ fn dispatch(s: &mut Session, peer: &Peer, st: &Shared, req: Request) -> Result<V
     }
 }
 
-fn chat_stream(s: &Session, st: &Shared, p: &Value) -> Result<Value, RpcError> {
+fn chat_stream(
+    s: &Session,
+    st: &Shared,
+    link: &Link,
+    id: Value,
+    p: &Value,
+) -> Result<(), RpcError> {
     let p = params(proto::ChatStreamParams::from_json(p))?;
     if p.messages.is_empty() {
         return Err(bad("ChatStreamParams.messages: at least one message"));
@@ -264,29 +315,67 @@ fn chat_stream(s: &Session, st: &Shared, p: &Value) -> Result<Value, RpcError> {
     {
         return Err(bad("ChatStreamParams.messages: unknown role"));
     }
-    let class = p.class.unwrap_or(ModelClass::Smart);
+    let class = p.class.clone().unwrap_or(ModelClass::Smart);
     if matches!(class, ModelClass::Unknown(_)) {
         return Err(bad("unknown class"));
     }
-    let g = st.lock().unwrap();
-    if !g.grants.allows_class(&s.app, class.as_str()) {
+    let (paired, configured) = {
+        let g = st.lock().unwrap();
+        if !g.grants.allows_class(&s.app, class.as_str()) {
+            return Err(RpcError::new(
+                code::GRANT_DENIED,
+                format!("no grant for class {}", class.as_str()),
+            )
+            .with_data(data(Some("call grants/request"), None, None)));
+        }
+        (g.paired.is_some(), g.endpoint().is_some())
+    };
+    // RACP v1 has fast and smart only (hub spec 001, step 5).
+    let Some(rc) = hl::racp_class(&class) else {
         return Err(RpcError::new(
-            code::GRANT_DENIED,
-            format!("no grant for class {}", class.as_str()),
+            code::PROVIDER_ERROR,
+            format!("class {} is not offered by Slyyd yet", class.as_str()),
         )
-        .with_data(data(Some("call grants/request"), None, None)));
+        .with_data(data(Some("CAPABILITY_UNAVAILABLE"), None, None)));
+    };
+    if !paired {
+        let msg = "Haven is not paired with Slyyd (haven pair <code>)";
+        return Err(link::configured(
+            RpcError::new(code::SLYYD_UNAVAILABLE, msg),
+            configured,
+        ));
     }
-    Err(slyyd_unavailable(g.slyyd.is_some()))
+    link.start(s.conn, &s.w, id, &s.app, p, rc)
 }
 
-/// Phase 3 forwards to Slyyd; until then calls stop here with a clear reason.
-fn slyyd_unavailable(configured: bool) -> RpcError {
-    let msg = if configured {
-        "Slyyd conduit not available yet in this Haven build"
-    } else {
-        "Slyyd is not configured in Haven settings"
+/// `link/pair`: exchange the code for a device token (no lock held while
+/// talking to Slyyd), keep the token in the keystore and the rest in state.
+fn link_pair(st: &Shared, link: &Link, p: &Value) -> Result<Value, RpcError> {
+    let p = params(proto::LinkPairParams::from_json(p))?;
+    let code = hl::parse_pairing(&p.code, p.url.as_deref(), state::now() as i64).map_err(bad)?;
+    let (paired, token) = link::pair(&code, &link.salt)?;
+    let ks = |e: std::io::Error| RpcError::new(code::INTERNAL, format!("keystore: {e}"));
+    crate::keystore::set(crate::keystore::DEVICE_TOKEN, &token).map_err(ks)?;
+    drop(token);
+    if let Err(e) = st.lock().unwrap().set_paired(Some(paired)) {
+        let _ = crate::keystore::delete(crate::keystore::DEVICE_TOKEN);
+        return Err(io_err(e));
+    }
+    link.kick();
+    Ok(link.status().to_json())
+}
+
+fn link_unpair(st: &Shared, link: &Link) -> Result<Value, RpcError> {
+    let ks = |e: std::io::Error| RpcError::new(code::INTERNAL, format!("keystore: {e}"));
+    crate::keystore::delete(crate::keystore::DEVICE_TOKEN).map_err(ks)?;
+    let was = {
+        let mut g = st.lock().unwrap();
+        let was = g.paired.is_some();
+        g.set_paired(None).map_err(io_err)?;
+        was
     };
-    RpcError::new(code::SLYYD_UNAVAILABLE, msg).with_data(data(None, None, Some(configured)))
+    link.kick();
+    Ok(Value::obj([("unpaired", Value::Bool(was))]))
 }
 
 /// Unicode format characters (category Cf: bidi overrides, zero-width, tags).
@@ -342,7 +431,9 @@ fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Va
             app: s.app.clone(),
             signature_verified: peer.signature_verified,
         },
-        capabilities: vec!["grants".to_string(), "models".to_string()],
+        capabilities: ["grants", "models", "chat", "link"]
+            .map(String::from)
+            .to_vec(),
         grants: own_grant(s, st),
     }
     .to_json())
@@ -450,7 +541,8 @@ fn models_list(s: &Session, st: &Shared) -> Value {
                 granted: g.grants.allows_class(&s.app, c),
             })
             .collect(),
-        slyyd_configured: g.slyyd.is_some(),
+        // Paired, or the developer override set.
+        slyyd_configured: g.endpoint().is_some(),
     }
     .to_json()
 }
