@@ -103,6 +103,14 @@ The source of haven.v1 is the hub ([mySlyy/.github](https://github.com/mySlyy/.g
   `python3 <hub>/scripts/gen_contracts.py gen --schema contracts/racp.v1.schema.json --lang rust-haven --out crates/haven-core/src/racp.rs --label contracts/racp/v1/racp.schema.json`
 - CI (`Contract check`, one step per contract) fails if a schema does not hash to the hub pin or the generated file differs from the generator output.
 
+## Consumer CI: debug havend (hub spec 003)
+
+Consumers (Mailr, ...) test their client against a real `havend`. The release build admits only signed Slyy apps, so the macOS job also publishes a **debug** build: artifact `havend-debug-macos-arm64` (every CI run; consumers take the latest green `main` run). Debug only: admits unsigned peers, honours `HAVEN_TEST_KEYSTORE_DIR`. Never ship it.
+
+- Download: `gh run download <run-id> -R mySlyy/slyy-haven -n havend-debug-macos-arm64`; latest green main: `gh run list -R mySlyy/slyy-haven -w ci -b main -s success -L 1 --json databaseId -q '.[0].databaseId'`. Artifact zip drops the exec bit: `chmod u+x havend`. Retention 90 days.
+- Run: `HAVEN_SOCKET=$T/h.sock HAVEN_DATA_DIR=$T/d HAVEN_TEST_KEYSTORE_DIR=$T/d havend serve`; approve grants with `havend grants approve r1` (same env).
+- Reference flow: `scripts/smoke_debug_havend.py <havend>` (S3, G1–G2, `chat/stream` → `SLYYD_UNAVAILABLE` unpaired, v1.1 `assist/*` → `-32601`, `FORBIDDEN`). CI runs it on the artifact before upload.
+
 ## Build
 
 ```sh
@@ -143,6 +151,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS, keystore, RACP link (`link.rs`)
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`, `ws`); nightly only for fuzzing
 - `scripts/size-check.sh` — byte budget gate
+- `scripts/smoke_debug_havend.py` — consumer-flow smoke of the debug `havend` artifact (spec 003)
 
 ## Release signing (macOS)
 
