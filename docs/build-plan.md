@@ -8,7 +8,7 @@ the model calls, agent runs and data fetching.
 
 ## Target
 
-- The cap is the installed size on each client, per architecture: daemon + tray app + resources. Soft cap
+- The cap is the installed size on each client, per architecture: `havend` alone on macOS (no tray since 2026-12-05). macOS only (hub ADR 0011). Soft cap
   1 MB; CI fails above 1.1 MB. Download size is not gated.
 - Per-architecture builds, no universal binary. Apple silicon first.
 - Stable Rust only (no build-std, no nightly in shipped builds).
@@ -31,7 +31,7 @@ the model calls, agent runs and data fetching.
 | Strings EN/DE, icon, plists | 40 | |
 | **Installed** | **~840** | |
 
-Measured: `havend` 471,616 B on Linux x86-64 on 2026-12-04 (281 KB of it is the stable-Rust floor).
+Measured: `havend` 458,144 B on macOS arm64, unsigned, on 2026-12-05 (466 KB signed). Earlier Linux x86-64 build: 471,616 B on 2026-12-04, 281 KB of it the stable-Rust floor.
 
 ## Design choices that buy the size
 
@@ -42,7 +42,7 @@ Measured: `havend` 471,616 B on Linux x86-64 on 2026-12-04 (281 KB of it is the 
 | HTTP / WebSocket | reqwest, tungstenite | own HTTP/1.1 head + RFC 6455 client |
 | Storage | bundled SQLite (~1.2 MB) | JSON files |
 | JSON | serde + serde_json (~200 KB) | own codec, ~45 KB |
-| UI | Electron / WebView (MBs) | AppKit on macOS, Win32 on Windows |
+| UI | Electron / WebView (MBs) | none: CLI only (hub ADR 0009) |
 | Data sources | connectors in the client | none: Slyyd |
 
 Hand-written parsers sit on trust boundaries, so each has a fuzz target from day one.
@@ -50,27 +50,26 @@ Hand-written parsers sit on trust boundaries, so each has a fuzz target from day
 ## Phases
 
 1. **Size spike — done.** Socket, JSON-RPC, OS TLS, CLI on stable Rust.
-2. **Local broker — mostly done.** App identity, grants, consent, Haven-only config (PR #1, #3, #4). Tray app
-   and launch agent: in progress. Usage view, self-update: not started.
+2. **Local broker — mostly done.** App identity, grants, consent, Haven-only config (PR #1, #3, #4). Launch agent done;
+   tray removed (hub ADR 0009). Usage view, self-update: not started.
 3. **Slyyd link (B4).** Pairing, RACP client over WSS with SPKI pins, keystore, `chat/stream` →
    `completion/stream`. Unblocked by hub ADR 0005 and spec 001; needs a Slyyd with `completion/*` (B3) for
    end-to-end tests.
 4. **App assistants (haven.v1.1, hub ADR 0008).** `assist/*`, `app_tools/call`; needs hub spec 002.
-5. **Mailr and Shot through Haven; enterprise; Windows / Linux UI; HavenKit on mobile.**
+5. **Mailr and Shot through Haven; enterprise; HavenKit on mobile.** Linux and Windows are not planned (hub ADR 0011).
 
 ## Size guardrails in CI
 
-- `scripts/size-check.sh` fails the build over the `HAVEND_LIMIT_*` gate (512 KB today).
+- `scripts/size-check.sh` fails the build over the `HAVEND_LIMIT` gate (512 KB today), on the macOS job, the only one that builds `havend`.
 - cargo-deny bans tokio, hyper, reqwest, rustls, ring, openssl, tungstenite, native-tls, security-framework,
   serde_json, rusqlite, zbus, regex, chrono, encoding_rs, …
-- Fuzz targets json, rpc, http, grants: 30 s each on push / PR, 10 min nightly (pinned nightly).
+- Fuzz targets json, rpc, http, grants, ws (haven-core, on ubuntu): 30 s each on push / PR, 10 min nightly (pinned nightly).
 - Not built yet: per-PR size delta comment, cargo-bloat report, memory / latency benches.
 
 ## Risks
 
 | Risk | Fallback |
 | --- | --- |
-| `libssl.so.3` missing on a Linux distro | try `.so.1.1`; else a separate rustls build for Linux |
 | Bugs in hand-written parsers | fuzzing, strict size limits, external review before release |
 | SecureTransport deprecated, TLS 1.2 max (P13) | move to Network.framework before release |
 | Budget creep | every new feature states its KB in the PR and must fit the gate |

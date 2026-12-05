@@ -1,9 +1,11 @@
 //! Caller identity from the OS, never from request fields.
 //!
-//! - Same-uid check on every platform.
-//! - macOS: the peer's audit token -> SecCode -> code-signature check against
-//!   the Slyy Team ID; the app key is "team:<TEAM>/<bundle id>".
-//! - Linux: no code signatures; the app key is "exe:<path>".
+//! - Same-uid check (getpeereid).
+//! - The peer's audit token -> SecCode -> code-signature check against the
+//!   Slyy Team ID; the app key is "team:<TEAM>/<bundle id>". Unsigned peers
+//!   (development builds only) are keyed "exe:<path>".
+//!
+//! macOS only (hub ADR 0011).
 
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -36,12 +38,12 @@ impl Peer {
     /// True if the peer is Haven itself (the `haven` CLI): only Haven may
     /// decide grants or change config.
     ///
-    /// macOS release builds with a Team ID trust only a verified signature with
-    /// one of Haven's own code identifiers. Elsewhere (Linux, development
-    /// builds) it is the same executable as the daemon, which any process of
-    /// the same user can start: an accepted boundary (decision P24).
+    /// Release builds with a Team ID trust only a verified signature with one
+    /// of Haven's own code identifiers. Development builds (no Team ID) accept
+    /// the same executable as the daemon, which any process of the same user
+    /// can start: an accepted boundary (decision P24).
     pub fn is_haven(&self) -> bool {
-        if cfg!(target_os = "macos") && !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
+        if !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
             return self.signature_verified
                 && self
                     .bundle
@@ -59,26 +61,12 @@ impl Peer {
 /// app (`ai.slyy.haven`) was removed on 2026-12-05 and no longer counts.
 pub const HAVEN_IDENTIFIERS: &[&str] = &["ai.slyy.havend"];
 
-/// Linux shows a replaced or deleted binary as "<path> (deleted)"; after an
-/// update the running process still is that program, so drop the marker.
-fn strip_deleted(p: PathBuf) -> PathBuf {
-    match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
-        Some(s) => PathBuf::from(s),
-        None => p,
-    }
-}
-
 /// The daemon's own resolved path, worked out once at start (call `init`)
 /// so that an update replacing the binary on disk changes nothing.
 fn own_exe() -> Option<&'static PathBuf> {
     static OWN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    OWN.get_or_init(|| {
-        std::env::current_exe()
-            .and_then(std::fs::canonicalize)
-            .ok()
-            .map(strip_deleted)
-    })
-    .as_ref()
+    OWN.get_or_init(|| std::env::current_exe().and_then(std::fs::canonicalize).ok())
+        .as_ref()
 }
 
 /// Resolve the daemon's own identity before serving.
@@ -92,7 +80,6 @@ pub fn own_uid() -> u32 {
 
 /// Only the peer's uid (CLI checking that the daemon is this user's): no
 /// signature check, so no child process.
-#[cfg(target_os = "macos")]
 pub fn identify_uid(s: &UnixStream) -> std::io::Result<u32> {
     let mut uid: libc::uid_t = 0;
     let mut gid: libc::gid_t = 0;
@@ -102,12 +89,6 @@ pub fn identify_uid(s: &UnixStream) -> std::io::Result<u32> {
     Ok(uid)
 }
 
-#[cfg(target_os = "linux")]
-pub fn identify_uid(s: &UnixStream) -> std::io::Result<u32> {
-    identify(s).map(|p| p.uid)
-}
-
-#[cfg(any(target_os = "macos", test))]
 type Identity = (Option<String>, Option<String>, bool);
 
 /// Signature check of a peer in a child process: `havend verify-peer <token hex>`.
@@ -121,7 +102,6 @@ type Identity = (Option<String>, Option<String>, bool);
 /// which a Team ID build refuses. The child is our own binary (path resolved
 /// at start); it inherits no descriptors but its stdout pipe
 /// (POSIX_SPAWN_CLOEXEC_DEFAULT) and no environment.
-#[cfg(target_os = "macos")]
 fn isolated_identity(token: &[u8; 32]) -> Option<Identity> {
     use std::ffi::CString;
     use std::time::{Duration, Instant};
@@ -215,7 +195,6 @@ fn isolated_identity(token: &[u8; 32]) -> Option<Identity> {
     parse_identity(std::str::from_utf8(&out).ok()?)
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn hex(b: &[u8]) -> String {
     // By hand: format!("{:02x}") and from_str_radix cost ~KBs of the size budget.
     const D: &[u8; 16] = b"0123456789abcdef";
@@ -227,7 +206,6 @@ fn hex(b: &[u8]) -> String {
     s
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn unhex(s: &str) -> Option<Vec<u8>> {
     let nib = |c: u8| match c {
         b'0'..=b'9' => Some(c - b'0'),
@@ -243,7 +221,6 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-#[cfg(any(target_os = "macos", test))]
 /// Child output: `ok <0|1> <team hex or -> <identifier hex or ->`. Hex because
 /// the identifier is chosen by the peer and must not be able to add fields.
 fn format_identity(id: &Identity) -> String {
@@ -252,7 +229,6 @@ fn format_identity(id: &Identity) -> String {
     ["ok ", v, " ", &f(&id.0), " ", &f(&id.1), "\n"].concat()
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn parse_identity(line: &str) -> Option<Identity> {
     let mut it = line.trim_end_matches('\n').split(' ');
     let (ok, v, t, b) = (it.next()?, it.next()?, it.next()?, it.next()?);
@@ -277,7 +253,6 @@ fn parse_identity(line: &str) -> Option<Identity> {
 /// `havend verify-peer <token hex>`: the child side of isolated_identity.
 /// Prints the identity of the process behind the audit token; exit 1 when
 /// it cannot be read (gone, unsigned beyond repair).
-#[cfg(target_os = "macos")]
 pub fn verify_peer_cmd(token_hex: &str) -> Result<(), String> {
     let t: [u8; 32] = unhex(token_hex)
         .and_then(|v| v.try_into().ok())
@@ -287,36 +262,6 @@ pub fn verify_peer_cmd(token_hex: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-pub fn identify(s: &UnixStream) -> std::io::Result<Peer> {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    let rc = unsafe {
-        libc::getsockopt(
-            s.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            &mut cred as *mut _ as *mut libc::c_void,
-            &mut len,
-        )
-    };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let exe = std::fs::read_link(format!("/proc/{}/exe", cred.pid))
-        .ok()
-        .map(strip_deleted);
-    Ok(Peer {
-        uid: cred.uid,
-        pid: Some(cred.pid),
-        exe,
-        team: None,
-        bundle: None,
-        signature_verified: false,
-    })
-}
-
-#[cfg(target_os = "macos")]
 pub fn identify(s: &UnixStream) -> std::io::Result<Peer> {
     let fd = s.as_raw_fd();
     let mut uid: libc::uid_t = 0;
@@ -352,7 +297,6 @@ pub fn identify(s: &UnixStream) -> std::io::Result<Peer> {
     })
 }
 
-#[cfg(target_os = "macos")]
 mod mac {
     use std::ffi::{c_char, c_void, CStr};
     use std::path::PathBuf;
@@ -570,17 +514,5 @@ mod tests {
             assert_eq!(parse_identity(bad), None, "{bad}");
         }
         assert_eq!(unhex(&hex(&[0, 255, 16])), Some(vec![0, 255, 16]));
-    }
-
-    #[test]
-    fn deleted_marker_is_dropped() {
-        assert_eq!(
-            strip_deleted("/usr/bin/havend (deleted)".into()),
-            PathBuf::from("/usr/bin/havend")
-        );
-        assert_eq!(
-            strip_deleted("/usr/bin/havend".into()),
-            PathBuf::from("/usr/bin/havend")
-        );
     }
 }

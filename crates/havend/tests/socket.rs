@@ -346,19 +346,30 @@ fn stalled_app_does_not_freeze_haven() {
 
 /// CRIE E2: an app that disconnects with an open consent request must not keep
 /// its connection (file descriptor) alive in the daemon.
-#[cfg(target_os = "linux")]
 #[test]
 fn closed_apps_do_not_leak_connections() {
     let d = Daemon::start("leak");
+    // Open descriptors of the daemon: lsof field output, one `f<n>` line per
+    // numeric fd (cwd, txt and mapped files are not counted).
     let fds = || {
-        std::fs::read_dir(format!("/proc/{}/fd", d.child.id()))
-            .unwrap()
+        let out = Command::new("lsof")
+            .args(["-n", "-P", "-F", "f", "-p"])
+            .arg(d.child.id().to_string())
+            .output()
+            .expect("lsof");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| {
+                l.strip_prefix('f')
+                    .is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit()))
+            })
             .count()
     };
     // Warm up: one full connection so lazily opened files are counted.
     let (ok, _) = d.cli(&["status"]);
     assert!(ok);
     let before = fds();
+    assert!(before > 0, "lsof saw no descriptors");
     for _ in 0..50 {
         let mut a = d.app();
         a.init();

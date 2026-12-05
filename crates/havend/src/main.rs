@@ -4,8 +4,12 @@
 //!
 //! Haven's only secret is its own RACP device token, kept in the OS
 //! keystore (hub ADR 0005, P2): no provider keys, no passwords.
+//!
+//! macOS only (hub ADR 0011): Linux and Windows backends were removed.
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "macos"))]
+compile_error!("havend is macOS only (hub ADR 0011); haven-core stays portable");
+
 mod install;
 mod keystore;
 mod link;
@@ -24,7 +28,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage: haven status | version | socket | doctor
-       haven install | uninstall                (macOS: per-user launch agent)
+       haven install | uninstall                (per-user launch agent)
        haven grants [list]
        haven grants approve|deny <request_id>
        haven grants revoke <app>
@@ -50,16 +54,9 @@ fn main() -> ExitCode {
         }
         (_, ["doctor"]) => doctor(),
         // Internal: the daemon's isolated signature check (peer.rs).
-        #[cfg(target_os = "macos")]
         (_, ["verify-peer", token]) => peer::verify_peer_cmd(token),
-        #[cfg(target_os = "macos")]
         (_, ["install"]) => install::install(),
-        #[cfg(target_os = "macos")]
         (_, ["uninstall"]) => install::uninstall(),
-        #[cfg(not(target_os = "macos"))]
-        (_, ["install" | "uninstall"]) => {
-            Err("Linux: use the systemd user unit in packaging/linux".into())
-        }
         (_, ["grants"]) | (_, ["grants", "list"]) => admin("grants/list", Value::Obj(Vec::new())),
         (_, ["grants", verb @ ("approve" | "deny"), id]) => admin(
             "grants/decide",

@@ -1,4 +1,4 @@
-//! Generated from contracts/racp/v1/racp.schema.json (sha256 ba7f0e42d90788eb3cd1fd63cb19fff5b7fad7202f051b3e562e42f8e1a2aa52) by mySlyy/.github
+//! Generated from contracts/racp/v1/racp.schema.json (sha256 6fc2f36c3f3d443253d97406603059d8a29333109133f7be7c6eeb5bb3bc8549) by mySlyy/.github
 //! scripts/gen_contracts.py v2. Do not edit: change the hub schema and regenerate.
 //! Decoders ignore unknown keys (newer minor on the other side); value rules
 //! (lengths, patterns, ranges) are not checked here.
@@ -1055,6 +1055,7 @@ pub struct ItemSummary {
     pub nested_parent_tool_call_id: Option<String>,
     pub agent_name: Option<String>,
     pub content: Value,
+    pub proposal: Option<Proposal>,
 }
 
 impl ItemSummary {
@@ -1110,6 +1111,10 @@ impl ItemSummary {
                 let x = field(o, "content").ok_or_else(|| err(&p, "required"))?;
                 x.clone()
             },
+            proposal: match some(o, "proposal") {
+                Some(x) => { let p = format!("{}.proposal", path); Some(Proposal::from_json_at(x, &p)?) }
+                None => None,
+            },
         })
     }
     pub fn to_json(&self) -> Value {
@@ -1124,6 +1129,7 @@ impl ItemSummary {
         if let Some(x) = &self.nested_parent_tool_call_id { m.push(("nestedParentToolCallId".to_string(), Value::Str(x.clone()))); }
         if let Some(x) = &self.agent_name { m.push(("agentName".to_string(), Value::Str(x.clone()))); }
         m.push(("content".to_string(), (&self.content).clone()));
+        if let Some(x) = &self.proposal { m.push(("proposal".to_string(), x.to_json())); }
         Value::Obj(m)
     }
 }
@@ -1199,13 +1205,153 @@ impl ItemSummaryStatus {
     }
 }
 
+/// hub specs/002 rule 13: output of the profile's propose tool, carried on item.completed. Never applied by the agent; the app shows it and the user decides. draft: body, subject?, to?, cc?. event: title, start, end?, allDay?, location?, attendees?, video?, notes? (ISO 8601). Writes are not proposals: they are approval.requested (rule 14). Haven maps fields 1:1 to haven.v1.1 Proposal (snake_case, kind -> type).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Proposal {
+    pub id: String,
+    pub kind: ProposalKind,
+    pub body: Option<String>,
+    pub subject: Option<String>,
+    pub to: Option<Vec<String>>,
+    pub cc: Option<Vec<String>>,
+    pub title: Option<String>,
+    pub start: Option<String>,
+    pub end: Option<String>,
+    pub all_day: Option<bool>,
+    pub location: Option<String>,
+    pub attendees: Option<Vec<String>>,
+    pub video: Option<bool>,
+    pub notes: Option<String>,
+}
+
+impl Proposal {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "Proposal")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            id: {
+                let p = format!("{}.id", path);
+                let x = field(o, "id").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            kind: {
+                let p = format!("{}.kind", path);
+                let x = field(o, "kind").ok_or_else(|| err(&p, "required"))?;
+                ProposalKind::from_json_at(x, &p)?
+            },
+            body: match some(o, "body") {
+                Some(x) => { let p = format!("{}.body", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            subject: match some(o, "subject") {
+                Some(x) => { let p = format!("{}.subject", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            to: match some(o, "to") {
+                Some(x) => { let p = format!("{}.to", path); Some(de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(de_str(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?) }
+                None => None,
+            },
+            cc: match some(o, "cc") {
+                Some(x) => { let p = format!("{}.cc", path); Some(de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(de_str(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?) }
+                None => None,
+            },
+            title: match some(o, "title") {
+                Some(x) => { let p = format!("{}.title", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            start: match some(o, "start") {
+                Some(x) => { let p = format!("{}.start", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            end: match some(o, "end") {
+                Some(x) => { let p = format!("{}.end", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            all_day: match some(o, "allDay") {
+                Some(x) => { let p = format!("{}.allDay", path); Some(de_bool(x, &p)?) }
+                None => None,
+            },
+            location: match some(o, "location") {
+                Some(x) => { let p = format!("{}.location", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            attendees: match some(o, "attendees") {
+                Some(x) => { let p = format!("{}.attendees", path); Some(de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(de_str(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?) }
+                None => None,
+            },
+            video: match some(o, "video") {
+                Some(x) => { let p = format!("{}.video", path); Some(de_bool(x, &p)?) }
+                None => None,
+            },
+            notes: match some(o, "notes") {
+                Some(x) => { let p = format!("{}.notes", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("id".to_string(), Value::Str((&self.id).clone())));
+        m.push(("kind".to_string(), (&self.kind).to_json()));
+        if let Some(x) = &self.body { m.push(("body".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.subject { m.push(("subject".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.to { m.push(("to".to_string(), Value::Arr(x.iter().map(|y| Value::Str(y.clone())).collect()))); }
+        if let Some(x) = &self.cc { m.push(("cc".to_string(), Value::Arr(x.iter().map(|y| Value::Str(y.clone())).collect()))); }
+        if let Some(x) = &self.title { m.push(("title".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.start { m.push(("start".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.end { m.push(("end".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.all_day { m.push(("allDay".to_string(), Value::Bool(*x))); }
+        if let Some(x) = &self.location { m.push(("location".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.attendees { m.push(("attendees".to_string(), Value::Arr(x.iter().map(|y| Value::Str(y.clone())).collect()))); }
+        if let Some(x) = &self.video { m.push(("video".to_string(), Value::Bool(*x))); }
+        if let Some(x) = &self.notes { m.push(("notes".to_string(), Value::Str(x.clone()))); }
+        Value::Obj(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProposalKind {
+    Draft,
+    Event,
+    /// A value this build does not know (newer peer, same major).
+    Unknown(String),
+}
+
+impl ProposalKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Draft => "draft",
+            Self::Event => "event",
+            Self::Unknown(s) => s,
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "draft" => Self::Draft,
+            "event" => Self::Event,
+            other => Self::Unknown(other.to_string()),
+        }
+    }
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ProposalKind")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        Ok(Self::parse(&de_str(v, path)?))
+    }
+    pub fn to_json(&self) -> Value {
+        Value::Str(self.as_str().to_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionSnapshot {
     pub session: Session,
     pub active_turn: Option<Turn>,
     pub queued_turns: Vec<Turn>,
-    pub items: Vec<ItemSummary>,
-    pub active_items: Vec<ItemSummary>,
+    pub items: Vec<SessionSnapshotItemsItem>,
+    pub active_items: Vec<SessionSnapshotItemsItem>,
     pub pending_approvals: Vec<ApprovalRequest>,
     pub pending_inputs: Vec<InputRequest>,
     pub has_more_history: bool,
@@ -1238,12 +1384,12 @@ impl SessionSnapshot {
             items: {
                 let p = format!("{}.items", path);
                 let x = field(o, "items").ok_or_else(|| err(&p, "required"))?;
-                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(ItemSummary::from_json_at(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
+                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(SessionSnapshotItemsItem::from_json_at(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
             },
             active_items: {
                 let p = format!("{}.activeItems", path);
                 let x = field(o, "activeItems").ok_or_else(|| err(&p, "required"))?;
-                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(ItemSummary::from_json_at(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
+                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(SessionSnapshotItemsItem::from_json_at(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
             },
             pending_approvals: {
                 let p = format!("{}.pendingApprovals", path);
@@ -1290,6 +1436,91 @@ impl SessionSnapshot {
         m.push(("cursor".to_string(), (&self.cursor).to_json()));
         m.push(("revision".to_string(), Value::Num(*(&self.revision) as f64)));
         m.push(("generatedAt".to_string(), Value::Str((&self.generated_at).clone())));
+        Value::Obj(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionSnapshotItemsItem {
+    pub id: String,
+    pub turn_id: String,
+    pub item_type: ItemSummaryItemType,
+    pub status: ItemSummaryStatus,
+    pub sequence: Option<i64>,
+    pub created_at: String,
+    pub parent_tool_call_id: Option<String>,
+    pub nested_parent_tool_call_id: Option<String>,
+    pub agent_name: Option<String>,
+    pub content: Value,
+}
+
+impl SessionSnapshotItemsItem {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "SessionSnapshotItemsItem")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            id: {
+                let p = format!("{}.id", path);
+                let x = field(o, "id").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            turn_id: {
+                let p = format!("{}.turnId", path);
+                let x = field(o, "turnId").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            item_type: {
+                let p = format!("{}.itemType", path);
+                let x = field(o, "itemType").ok_or_else(|| err(&p, "required"))?;
+                ItemSummaryItemType::from_json_at(x, &p)?
+            },
+            status: {
+                let p = format!("{}.status", path);
+                let x = field(o, "status").ok_or_else(|| err(&p, "required"))?;
+                ItemSummaryStatus::from_json_at(x, &p)?
+            },
+            sequence: match some(o, "sequence") {
+                Some(x) => { let p = format!("{}.sequence", path); Some(de_i64(x, &p)?) }
+                None => None,
+            },
+            created_at: {
+                let p = format!("{}.createdAt", path);
+                let x = field(o, "createdAt").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            parent_tool_call_id: match some(o, "parentToolCallId") {
+                Some(x) => { let p = format!("{}.parentToolCallId", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            nested_parent_tool_call_id: match some(o, "nestedParentToolCallId") {
+                Some(x) => { let p = format!("{}.nestedParentToolCallId", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            agent_name: match some(o, "agentName") {
+                Some(x) => { let p = format!("{}.agentName", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            content: {
+                let p = format!("{}.content", path);
+                let x = field(o, "content").ok_or_else(|| err(&p, "required"))?;
+                x.clone()
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("id".to_string(), Value::Str((&self.id).clone())));
+        m.push(("turnId".to_string(), Value::Str((&self.turn_id).clone())));
+        m.push(("itemType".to_string(), (&self.item_type).to_json()));
+        m.push(("status".to_string(), (&self.status).to_json()));
+        if let Some(x) = &self.sequence { m.push(("sequence".to_string(), Value::Num(*x as f64))); }
+        m.push(("createdAt".to_string(), Value::Str((&self.created_at).clone())));
+        if let Some(x) = &self.parent_tool_call_id { m.push(("parentToolCallId".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.nested_parent_tool_call_id { m.push(("nestedParentToolCallId".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.agent_name { m.push(("agentName".to_string(), Value::Str(x.clone()))); }
+        m.push(("content".to_string(), (&self.content).clone()));
         Value::Obj(m)
     }
 }
@@ -3300,6 +3531,337 @@ impl CompletionCancelResult {
     pub fn to_json(&self) -> Value {
         let mut m: Vec<(String, Value)> = Vec::new();
         m.push(("cancelled".to_string(), Value::Bool(*(&self.cancelled))));
+        Value::Obj(m)
+    }
+}
+
+/// hub specs/002: a tool one app answers, advertised for one session (controller profile of tools/advertise). Name and description limits equal haven.v1.1 AppTool; the <agent> part must equal the session's agent. inputSchema: JSON Schema object, <= 8 KiB serialized.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelayedTool {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+impl RelayedTool {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "RelayedTool")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            name: {
+                let p = format!("{}.name", path);
+                let x = field(o, "name").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            description: {
+                let p = format!("{}.description", path);
+                let x = field(o, "description").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            input_schema: {
+                let p = format!("{}.inputSchema", path);
+                let x = field(o, "inputSchema").ok_or_else(|| err(&p, "required"))?;
+                x.clone()
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("name".to_string(), Value::Str((&self.name).clone())));
+        m.push(("description".to_string(), Value::Str((&self.description).clone())));
+        m.push(("inputSchema".to_string(), (&self.input_schema).clone()));
+        Value::Obj(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolsAdvertiseParams {
+    pub context: CompletionStreamParamsContext,
+    pub session_id: String,
+    pub tools: Vec<RelayedTool>,
+}
+
+impl ToolsAdvertiseParams {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ToolsAdvertiseParams")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            context: {
+                let p = format!("{}.context", path);
+                let x = field(o, "context").ok_or_else(|| err(&p, "required"))?;
+                CompletionStreamParamsContext::from_json_at(x, &p)?
+            },
+            session_id: {
+                let p = format!("{}.sessionId", path);
+                let x = field(o, "sessionId").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            tools: {
+                let p = format!("{}.tools", path);
+                let x = field(o, "tools").ok_or_else(|| err(&p, "required"))?;
+                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(RelayedTool::from_json_at(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("context".to_string(), (&self.context).to_json()));
+        m.push(("sessionId".to_string(), Value::Str((&self.session_id).clone())));
+        m.push(("tools".to_string(), Value::Arr((&self.tools).iter().map(|y| y.to_json()).collect())));
+        Value::Obj(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolsAdvertiseResult {
+    pub tools: Vec<String>,
+}
+
+impl ToolsAdvertiseResult {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ToolsAdvertiseResult")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            tools: {
+                let p = format!("{}.tools", path);
+                let x = field(o, "tools").ok_or_else(|| err(&p, "required"))?;
+                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(de_str(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("tools".to_string(), Value::Arr((&self.tools).iter().map(|y| Value::Str(y.clone())).collect())));
+        Value::Obj(m)
+    }
+}
+
+/// Server request tool/execute (spec 19 §9.4), sent only on the connection that advertised the tool (tools/advertise, owner or controller profile). args are the agent's, untrusted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolExecuteParams {
+    pub execution_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    pub args: Value,
+}
+
+impl ToolExecuteParams {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ToolExecuteParams")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            execution_id: {
+                let p = format!("{}.executionId", path);
+                let x = field(o, "executionId").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            session_id: {
+                let p = format!("{}.sessionId", path);
+                let x = field(o, "sessionId").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            turn_id: {
+                let p = format!("{}.turnId", path);
+                let x = field(o, "turnId").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            tool_call_id: {
+                let p = format!("{}.toolCallId", path);
+                let x = field(o, "toolCallId").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            tool_name: {
+                let p = format!("{}.toolName", path);
+                let x = field(o, "toolName").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+            args: {
+                let p = format!("{}.args", path);
+                let x = field(o, "args").ok_or_else(|| err(&p, "required"))?;
+                x.clone()
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("executionId".to_string(), Value::Str((&self.execution_id).clone())));
+        m.push(("sessionId".to_string(), Value::Str((&self.session_id).clone())));
+        m.push(("turnId".to_string(), Value::Str((&self.turn_id).clone())));
+        m.push(("toolCallId".to_string(), Value::Str((&self.tool_call_id).clone())));
+        m.push(("toolName".to_string(), Value::Str((&self.tool_name).clone())));
+        m.push(("args".to_string(), (&self.args).clone()));
+        Value::Obj(m)
+    }
+}
+
+/// Answer to tool/execute, <= Limits.maxFrameBytes. A failing tool is a result with isError=true. Haven maps it 1:1 from haven.v1.1 AppToolsCallResult {content, is_error}.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolExecuteResult {
+    pub result: Vec<ToolContent>,
+    pub is_error: Option<bool>,
+}
+
+impl ToolExecuteResult {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ToolExecuteResult")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            result: {
+                let p = format!("{}.result", path);
+                let x = field(o, "result").ok_or_else(|| err(&p, "required"))?;
+                de_arr(x, &p)?.iter().enumerate().map(|(i, x)| { let p = format!("{}[{}]", &p, i); Ok(ToolContent::from_json_at(x, &p)?) }).collect::<Result<Vec<_>, DecodeError>>()?
+            },
+            is_error: match some(o, "isError") {
+                Some(x) => { let p = format!("{}.isError", path); Some(de_bool(x, &p)?) }
+                None => None,
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("result".to_string(), Value::Arr((&self.result).iter().map(|y| y.to_json()).collect())));
+        if let Some(x) = &self.is_error { m.push(("isError".to_string(), Value::Bool(*x))); }
+        Value::Obj(m)
+    }
+}
+
+/// One part of a relayed tool result. Only text so far (spec 002 O3: images).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolContent {
+    pub r#type: ToolContentType,
+    pub text: String,
+}
+
+impl ToolContent {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ToolContent")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            r#type: {
+                let p = format!("{}.type", path);
+                let x = field(o, "type").ok_or_else(|| err(&p, "required"))?;
+                ToolContentType::from_json_at(x, &p)?
+            },
+            text: {
+                let p = format!("{}.text", path);
+                let x = field(o, "text").ok_or_else(|| err(&p, "required"))?;
+                de_str(x, &p)?
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        m.push(("type".to_string(), (&self.r#type).to_json()));
+        m.push(("text".to_string(), Value::Str((&self.text).clone())));
+        Value::Obj(m)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolContentType {
+    Text,
+    /// A value this build does not know (newer peer, same major).
+    Unknown(String),
+}
+
+impl ToolContentType {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Text => "text",
+            Self::Unknown(s) => s,
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "text" => Self::Text,
+            other => Self::Unknown(other.to_string()),
+        }
+    }
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "ToolContentType")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        Ok(Self::parse(&de_str(v, path)?))
+    }
+    pub fn to_json(&self) -> Value {
+        Value::Str(self.as_str().to_string())
+    }
+}
+
+/// hub specs/002: optional fields added to session/create params (spec 19 §7). agent: the agent profile (slyyd config, run by pi), a request slyyd checks against what the app key may run (rule 11); app: haven.v1 app key, metering only (rule 8); ephemeral: hidden from other devices' session/list (rule 12).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionCreateAssistFields {
+    pub agent: Option<String>,
+    pub app: Option<String>,
+    pub ephemeral: Option<bool>,
+}
+
+impl SessionCreateAssistFields {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "SessionCreateAssistFields")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            agent: match some(o, "agent") {
+                Some(x) => { let p = format!("{}.agent", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            app: match some(o, "app") {
+                Some(x) => { let p = format!("{}.app", path); Some(de_str(x, &p)?) }
+                None => None,
+            },
+            ephemeral: match some(o, "ephemeral") {
+                Some(x) => { let p = format!("{}.ephemeral", path); Some(de_bool(x, &p)?) }
+                None => None,
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        if let Some(x) = &self.agent { m.push(("agent".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.app { m.push(("app".to_string(), Value::Str(x.clone()))); }
+        if let Some(x) = &self.ephemeral { m.push(("ephemeral".to_string(), Value::Bool(*x))); }
+        Value::Obj(m)
+    }
+}
+
+/// hub specs/002: optional field added to turn/start params (spec 19 §7.3). appContext is untrusted data, <= Limits.maxPromptBytes serialized.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnStartAssistFields {
+    pub app_context: Option<Value>,
+}
+
+impl TurnStartAssistFields {
+    pub fn from_json(v: &Value) -> Result<Self, DecodeError> {
+        Self::from_json_at(v, "TurnStartAssistFields")
+    }
+    pub fn from_json_at(v: &Value, path: &str) -> Result<Self, DecodeError> {
+        let o = de_obj(v, path)?;
+        Ok(Self {
+            app_context: match some(o, "appContext") {
+                Some(x) => { let p = format!("{}.appContext", path); Some(x.clone()) }
+                None => None,
+            },
+        })
+    }
+    pub fn to_json(&self) -> Value {
+        let mut m: Vec<(String, Value)> = Vec::new();
+        if let Some(x) = &self.app_context { m.push(("appContext".to_string(), x.clone())); }
         Value::Obj(m)
     }
 }

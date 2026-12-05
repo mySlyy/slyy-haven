@@ -6,13 +6,13 @@ Cross-repo decisions live in the hub ([mySlyy/.github](https://github.com/mySlyy
 
 Slyy Haven is one small local service on the user's devices: the only conduit from Slyy's user-facing
 apps (Slyy Desktop, Mailr, Shot; mobile through HavenKit) to the user's DART, the disposable microVM where
-Slyyd, Pi-Host and the workspaces run (hub ADR 0003). Apps talk to Haven over a local socket; Haven checks
+exactly two processes run: Slyyd and upstream `pi` (hub ADR 0003, 0012). Apps talk to Haven over a local socket; Haven checks
 who they are and what they may do, and forwards to Slyyd.
 
 ## Scope
 
 Haven decides which local app may reach the user's DART, and for what. It calls no models, runs no agents
-and fetches no data: Slyyd and Pi-Host do that inside the DART.
+and fetches no data: Slyyd (and `pi`, which Slyyd drives) do that inside the DART.
 
 Goals
 
@@ -26,8 +26,8 @@ Goals
 
 Non-goals
 
-- Model calls, provider keys, class mapping, fallback chains, prompt caching: Slyyd / Pi-Host.
-- Agent loop, memory, transcripts (Pi-Host); data fetching, MCP servers, IMAP/SMTP, document extraction (Slyyd).
+- Model calls, provider keys, class mapping, fallback chains, prompt caching: Slyyd (model gateway).
+- Agent loop, memory, transcripts (`pi`, driven by Slyyd); data fetching, MCP servers, IMAP/SMTP, document extraction (Slyyd).
 - Mail passwords and Google / Microsoft OAuth: Mailr keeps its own. MCP auth: Slyyd.
 - OpenAI-compatible endpoint (dropped).
 - Third-party apps in v1: only apps signed by the Slyy Team ID connect.
@@ -45,18 +45,18 @@ Slyy Desktop · Mailr · Shot · haven CLI
         ▼
    edge router (TLS/SNI passthrough, wakes a suspended DART)
         ▼
-   user DART: Slyyd (Rust gateway) → Pi-Host (TypeScript, replaceable) → workspace sandboxes
+   user DART: Slyyd (Rust; RACP server, secrets, model gateway) → upstream pi (unmodified, own OS user)
         ▼
    model providers (keys in Slyyd) · data sources (as the user, through Slyyd's egress proxy)
 ```
 
-Haven talks only to Slyyd, never to Pi-Host directly.
+Haven talks only to Slyyd, never to `pi` directly.
 
 ## Clients
 
 | Client | Uses Haven for | Notes |
 | --- | --- | --- |
-| Slyy Desktop (gateway build) | Agent sessions and runs on Pi-Host through Haven (hub ADR 0003); write confirms | |
+| Slyy Desktop (gateway build) | Agent sessions and runs in the DART (`pi` via Slyyd) through Haven (hub ADR 0003); write confirms | |
 | Slyy-Mailr | `assist/*` (haven.v1.1, hub ADR 0008) with read-only app tools; `chat/stream` for one-shot calls | Holds its own mail credentials |
 | Slyy-Shot | `chat/stream` class vision (once RACP has image parts, hub spec 001) | |
 | haven CLI | Consent decisions, grants, pairing, status, install (macOS) | Same binary as the daemon, so it counts as Haven itself. The tray app was removed on 2026-12-05 |
@@ -66,7 +66,7 @@ Haven talks only to Slyyd, never to Pi-Host directly.
 
 | ID | Requirement | Status |
 | --- | --- | --- |
-| I1 | Identify every caller from the OS: same uid; macOS audit token → code signature against the Slyy Team ID; Linux exe path. Release builds with a Team ID admit only verified Slyy apps | Done |
+| I1 | Identify every caller from the OS: same uid; audit token → code signature against the Slyy Team ID. Release builds with a Team ID admit only verified Slyy apps | Done |
 | G1 | First request creates a consent request; the user decides with Haven's CLI (`haven grants approve|deny`); `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (CLI only) |
 | G2 | Grants per app (classes, agent); revoke takes effect on the next call; `grants.json` 0600 | Done |
 | G3 | Org policy can only narrow grants | Later |
@@ -110,10 +110,9 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 - macOS: one signed, notarized `havend` (daemon + CLI); `havend install` makes it a per-user launch agent
   (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+; launchd owns the socket); see `docs/install_macos.md`. Which app ships it to users is still open (P15).
-- Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14);
-  Linux `$XDG_RUNTIME_DIR/slyy-haven.sock`, else `/tmp/slyy-haven-<uid>/haven.sock` (0700, owner checked).
-- State: `~/Library/Application Support/Slyy Haven` (Linux `$XDG_DATA_HOME/slyy-haven`): `grants.json`,
-  `config.json`; 0700 / 0600, atomic writes; no secrets. The device token is in the OS keystore only.
+- Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14).
+- State: `~/Library/Application Support/Slyy Haven`: `grants.json`,
+  `config.json`; 0700 / 0600, atomic writes; no secrets. The device token is in the Keychain only.
 - Not installed: apps hide AI features. Too old / too new: `PROTOCOL_MISMATCH`; apps never downgrade Haven.
 - Self-update from a signed feed: not built; feed format and signing key not decided.
 
@@ -133,11 +132,11 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 | Measure | Target |
 | --- | --- |
 | Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `havend` alone (~0.45 MB) |
-| `havend` binary | CI gate 512 KB today (471,616 B on Linux x86-64 on 2026-12-04) |
+| `havend` binary | CI gate 512 KB, hard maximum 550 KB (458,144 B macOS arm64 unsigned on 2026-12-05) |
 | Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates 2 MB idle, 2.3 MB in use for the heavier runner; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
 | Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
-| Platforms | macOS 13+ (Apple silicon first), Linux x86-64/arm64, Windows 10+ later, mobile via HavenKit |
+| Platforms | macOS 13+ (Apple silicon first) only for v1 (hub ADR 0011); mobile via HavenKit (P3). Linux and Windows not planned |
 | UI languages | English, German (formal "Sie") |
 
 ## Open decisions for Haven
@@ -145,8 +144,8 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 The register is the hub's `docs/decisions_open.md`. Haven-relevant ones as of 2026-12-05: P3 (HavenKit on
 mobile), P8 (usage metering), P10 (audit of grant decisions to the AUD VM), P11 / P12 / P23 (folder sync),
 P13 (Network.framework instead of SecureTransport), P15 (which app installs Haven first), P16 (third-party
-apps), P17 (Linux UI), P18 (Windows identity), P20 (version skew), P21 (filtering client data). P22 (tray
-scope) closed by hub ADR 0009: no tray. Self-update feed format is not in the register yet.
+apps), P20 (version skew), P21 (filtering client data). P22 (tray
+scope) closed by hub ADR 0009: no tray. P17 (Linux UI) and P18 (Windows identity) closed by hub ADR 0011: not pursued. Self-update feed format is not in the register yet.
 
 ## Decision log (Haven-local)
 
@@ -159,7 +158,8 @@ scope) closed by hub ADR 0009: no tray. Self-update feed format is not in the re
 | 2026-11-28 | Users control Haven through a tray app; the CLI remains for development and CI (superseded 2026-12-05) |
 | 2026-11-28 | One-way folder sync, files over 25 MB skipped, per-folder grant period |
 | 2026-11-30 | Hub ADR 0005: pairing, `pdt1.` token in the OS keystore (supersedes "no keystore"), SPKI pins, one Team ID |
-| 2026-12-03 | Hub ADR 0008: app assistants run on Pi-Host; haven.v1.1 `assist/*`, `app_tools/call` |
-| 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions |
+| 2026-12-03 | Hub ADR 0008: app assistants run in the DART (on `pi` via Slyyd, amended by ADR 0012); haven.v1.1 `assist/*`, `app_tools/call` |
+| 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions (development builds only since hub ADR 0011) |
 | 2026-12-05 | Tray app removed (saves ~8.6 MB RAM, ~185 KB disk); macOS ships `havend` alone, signed + notarized, self-installing launch agent; consent via CLI. Supersedes 2026-11-28 "tray app" |
 | 2026-12-05 | `havend` memory < 2 MB idle and in use (CI gates); peer signature check runs in a short-lived child process |
+| 2026-12-05 | Hub ADR 0011: macOS only. Linux TLS, libsecret keystore, Linux peer identity and paths, systemd unit deleted; CI builds `havend` on macOS only, ubuntu keeps haven-core gates and fuzzing; contracts re-vendored at hub `8c74030` |
