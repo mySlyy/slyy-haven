@@ -480,7 +480,7 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
         }
         Decision::Ask => {
             let id = g.add_pending(&s.app, name, ask.clone(), &s.w);
-            // TODO(tray app): show the consent prompt here.
+            // No consent UI: the user decides with `haven grants approve|deny <id>`.
             eprintln!(
                 "havend: consent needed: {name} ({}) asks {}; request {id}",
                 s.app,

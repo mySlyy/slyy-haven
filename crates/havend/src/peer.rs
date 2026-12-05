@@ -33,7 +33,7 @@ impl Peer {
         }
     }
 
-    /// True if the peer is Haven itself (CLI / tray app): only Haven may
+    /// True if the peer is Haven itself (the `haven` CLI): only Haven may
     /// decide grants or change config.
     ///
     /// macOS release builds with a Team ID trust only a verified signature with
@@ -55,9 +55,9 @@ impl Peer {
     }
 }
 
-/// Code-signing identifiers of Haven's own binaries: the daemon/CLI and the
-/// tray app.
-pub const HAVEN_IDENTIFIERS: &[&str] = &["ai.slyy.havend", "ai.slyy.haven"];
+/// Code-signing identifier of Haven's own binary (daemon and CLI). The tray
+/// app (`ai.slyy.haven`) was removed on 2026-12-05 and no longer counts.
+pub const HAVEN_IDENTIFIERS: &[&str] = &["ai.slyy.havend"];
 
 /// Linux shows a replaced or deleted binary as "<path> (deleted)"; after an
 /// update the running process still is that program, so drop the marker.

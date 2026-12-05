@@ -1,9 +1,12 @@
 //! `havend` runs the daemon; the same binary called `haven` (or `havend <cmd>`)
-//! is the CLI. One binary keeps the install small.
+//! is the CLI, and on macOS its own installer (`install.rs`). One binary keeps
+//! the install small; there is no app bundle and no tray (removed 2026-12-05).
 //!
 //! Haven's only secret is its own RACP device token, kept in the OS
 //! keystore (hub ADR 0005, P2): no provider keys, no passwords.
 
+#[cfg(target_os = "macos")]
+mod install;
 mod keystore;
 mod link;
 mod net;
@@ -21,6 +24,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
 const USAGE: &str = "usage: haven status | version | socket | doctor
+       haven install | uninstall                (macOS: per-user launch agent)
        haven grants [list]
        haven grants approve|deny <request_id>
        haven grants revoke <app>
@@ -45,6 +49,14 @@ fn main() -> ExitCode {
             Ok(())
         }
         (_, ["doctor"]) => doctor(),
+        #[cfg(target_os = "macos")]
+        (_, ["install"]) => install::install(),
+        #[cfg(target_os = "macos")]
+        (_, ["uninstall"]) => install::uninstall(),
+        #[cfg(not(target_os = "macos"))]
+        (_, ["install" | "uninstall"]) => {
+            Err("Linux: use the systemd user unit in packaging/linux".into())
+        }
         (_, ["grants"]) | (_, ["grants", "list"]) => admin("grants/list", Value::Obj(Vec::new())),
         (_, ["grants", verb @ ("approve" | "deny"), id]) => admin(
             "grants/decide",

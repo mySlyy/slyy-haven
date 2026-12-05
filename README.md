@@ -23,14 +23,14 @@ only secret is its own device credential".
 | Done | Not yet |
 | --- | --- |
 | JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | `link/changed` notification, `assist/*` (haven.v1.1), agent pass-through (phase 4) |
-| RACP link to Slyyd (phase 3, see below): pairing, keystore, SPKI pins, `chat/stream` → `completion/stream` | Settings window (Slyyd endpoint via CLI for now), Windows tray |
+| RACP link to Slyyd (phase 3, see below): pairing, keystore, SPKI pins, `chat/stream` → `completion/stream` | Consent UI: CLI only since the tray was removed (2026-12-05) |
 | Socket server, thread per connection, socket mode 0600, same-uid check | Usage view, self-update |
 | App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | |
 | Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
 | `chat/stream` / `chat/cancel` forwarded to Slyyd over RACP; grants checked first | |
 | Wire types generated from the hub contract (`haven-core/src/proto.rs`, B1); CI checks pin and output | |
 | OS TLS (SecureTransport / system OpenSSL), HTTPS proxy; `doctor` shows pairing and link state (no secrets) | |
-| macOS tray app (AppKit menu bar): daemon state, consent alerts, revoke, doctor; launchd agent via `SMAppService`; systemd user unit on Linux | |
+| macOS: one signed, notarized `havend` that installs itself as a per-user launch agent (`haven install`, [`docs/install_macos.md`](docs/install_macos.md)); systemd user unit on Linux | |
 
 ## haven.v1 methods
 
@@ -39,8 +39,8 @@ only secret is its own device credential".
 | `haven/initialize` | any | protocol check; returns caller's app key and grants |
 | `models/list` | any | classes and whether this app may use them; `slyyd_configured` = paired (or dev override set) |
 | `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` with `data.retry_after` during 24 h after a denial; result arrives as `grants/decided` notification |
-| `grants/list` | any / Haven | own grant; Haven's own UI/CLI sees all apps and pending requests |
-| `grants/decide`, `grants/revoke`, `config/get`, `config/set`, `link/pair`, `link/unpair` | Haven only | macOS release: verified signature with a Haven identifier (`ai.slyy.havend`, `ai.slyy.haven`); elsewhere the daemon's own executable, which any process of the same user can start: an accepted boundary on Linux (decision P24, 2026-12-04) |
+| `grants/list` | any / Haven | own grant; Haven's CLI sees all apps and pending requests |
+| `grants/decide`, `grants/revoke`, `config/get`, `config/set`, `link/pair`, `link/unpair` | Haven only | macOS release: verified signature `ai.slyy.havend` (the CLI); elsewhere the daemon's own executable, which any process of the same user can start: an accepted boundary on Linux (decision P24, 2026-12-04) |
 | `chat/stream` | granted apps | `class` defaults to `smart`; forwarded as RACP `completion/stream` (hub spec 001); result `{stream_id}`, then `chat/delta` notifications to this connection, ending in one with `finish`. `vision` / `embed` answer `PROVIDER_ERROR` (`data.hint` `CAPABILITY_UNAVAILABLE`) until RACP has them |
 | `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; forwarded as `completion/cancel`; only the connection that started the stream can cancel it. Closing the connection cancels its open streams |
 | `link/status` | any | `{state, url, device_id, spki_pinned, racp}`; never the token |
@@ -139,7 +139,11 @@ is part of the size budget; do not change it without a size note.
 
 The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
 is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP,
-TLS glue, identity, grants). Plan target: ~840 KB installed incl. the tray app (soft cap 1 MB); gate 512 KB; hard maximum for `havend` 550 KB (decision 2026-12-05).
+TLS glue, identity, grants). `havend` is the whole install on macOS (no app bundle since 2026-12-05); gate 512 KB; hard maximum 550 KB (decision 2026-12-05).
+
+## Memory
+
+`havend` idle must stay under 2 MB (phys_footprint, what Activity Monitor shows): CI gate `HAVEND_MEM_IDLE_KB`, `scripts/footprint_check.py`. The first connecting app costs a one-time ~2 MB in a Developer ID build (Security framework signature check; freed heap stays dirty), so in use it sits near 3.8 MB on CI; the script reports that figure. Open: run the check in a short-lived child process to keep in-use under 2 MB too.
 
 CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`).
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
@@ -150,18 +154,34 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `contracts/` — vendored hub schema + `hub_ref`
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS, keystore, RACP link (`link.rs`)
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`, `ws`); nightly only for fuzzing
+- `packaging/macos/havend.entitlements` — signing entitlements (app group `<TeamID>.ai.slyy`); `packaging/linux/` — systemd user unit
 - `scripts/size-check.sh` — byte budget gate
+- `scripts/footprint_check.py` — memory gate (idle) + round trip with the CLI, on the shipped binary
 - `scripts/smoke_debug_havend.py` — consumer-flow smoke of the debug `havend` artifact (spec 003)
+
+## Install (macOS)
+
+User guide: [`docs/install_macos.md`](docs/install_macos.md). Short: download the `havend-macos-arm64` artifact, check the signature, `./havend install`, then `haven pair '<code>'`. Apps' requests are approved with `haven grants approve <id>`.
+
+`havend install` (`crates/havend/src/install.rs`) copies the binary to `~/Library/Application Support/Slyy Haven/bin/havend`, writes `~/Library/LaunchAgents/ai.slyy.havend.plist` (absolute path, `RunAtLoad`, restart on crash, stderr to `~/Library/Logs/Slyy Haven/havend.log`) and loads it with `launchctl bootstrap gui/<uid>`. Debug builds refuse to install. `havend uninstall` reverses it; state and Keychain token stay.
+
+**Linux (systemd user service).** No socket activation: `havend` binds its socket itself.
+
+```sh
+install -Dm755 target/release/havend ~/.local/bin/havend
+install -Dm644 packaging/linux/slyy-havend.service ~/.config/systemd/user/slyy-havend.service
+systemctl --user daemon-reload && systemctl --user enable --now slyy-havend.service
+```
 
 ## Release signing (macOS)
 
-The `macos` CI job signs the app when these are set in the GitHub repo settings: `havend`
-(identifier `ai.slyy.havend`), then the tray and `SlyyHaven.app` (`ai.slyy.haven`), all with
-hardened runtime; it notarizes and staples the zipped app. Nothing secret lives in the repo.
+The `macos` CI job signs `havend` when the secrets below exist: Developer ID Application, identifier `ai.slyy.havend`, hardened runtime, secure timestamp, entitlements from `packaging/macos/havend.entitlements` (app group `<TeamID>.ai.slyy`, the socket's container). It then fails unless the signature's `TeamIdentifier` equals `APPLE_TEAM_ID` (the ID compiled into `havend`), the authority is Developer ID, the runtime flag and the group are present, and Apple's notarization answers `Accepted`. A bare binary cannot be stapled; Gatekeeper checks the ticket online. Then the signed binary must serve and admit its own CLI (`footprint_check.py`). Artifact: `havend-macos-arm64` (zip with `havend`). The signing keychain is deleted after the job (also on self-hosted runners). Nothing secret lives in the repo.
+
+The build rejects an `HAVEN_TEAM_ID` that is not 10 × A-Z/0-9 (`paths.rs`): a wrong value (until 2026-12-05 it was `team_slyy`) compiles a daemon that refuses every peer and serves the wrong socket folder.
 
 | Kind | Name | Value |
 | --- | --- | --- |
-| Variable | `APPLE_TEAM_ID` | 10-character Team ID (also sets the app-group socket path) |
+| Variable | `APPLE_TEAM_ID` | `W5FXZ96W6V` (Team ID of the Developer ID certificate; also sets the app-group socket path) |
 | Secret | `APPLE_CERT_P12_BASE64` | Developer ID Application certificate + key, `.p12`, base64 |
 | Secret | `APPLE_CERT_PASSWORD` | password of that `.p12` |
 | Secret | `APPLE_NOTARY_KEY_P8_BASE64` | App Store Connect API key `.p8`, base64 |
@@ -171,54 +191,5 @@ hardened runtime; it notarizes and staples the zipped app. Nothing secret lives 
 ```sh
 base64 -i DeveloperID.p12 | gh secret set APPLE_CERT_P12_BASE64 -R mySlyy/slyy-haven
 base64 -i AuthKey_XXXX.p8 | gh secret set APPLE_NOTARY_KEY_P8_BASE64 -R mySlyy/slyy-haven
-gh variable set APPLE_TEAM_ID -R mySlyy/slyy-haven --body XXXXXXXXXX
+gh variable set APPLE_TEAM_ID -R mySlyy/slyy-haven --body W5FXZ96W6V
 ```
-
-## Tray app and service
-
-Users control Haven from a small menu-bar app on macOS (`macos/HavenTray`, Swift + AppKit,
-no SwiftUI, no packages; bundle id `ai.slyy.haven`, menu bar only). The CLI stays for
-development and CI. Windows comes later.
-
-```sh
-scripts/bundle-macos.sh --target aarch64-apple-darwin     # or x86_64-apple-darwin
-# -> target/aarch64-apple-darwin/bundle/SlyyHaven.app, prints the installed size
-```
-
-`SlyyHaven.app/Contents`:
-
-| Path | What |
-| --- | --- |
-| `MacOS/HavenTray` | tray (menu: daemon state, pending requests, apps with access + Revoke, Doctor…, background service, Start at Login) |
-| `MacOS/havend` | daemon + CLI |
-| `Library/LaunchAgents/ai.slyy.havend.plist` | launch agent: `BundleProgram` `Contents/MacOS/havend serve`, `RunAtLoad`, `KeepAlive` |
-| `Resources/{en,de}.lproj/Localizable.strings` | English, German (formal) |
-
-**Approvals go through the CLI.** `grants/decide`, `grants/revoke` and `config/*` accept only Haven
-itself (see methods table), so the tray never opens the socket: it runs the bundled
-`havend status`, `havend grants list` (every 3 s, one child process at a time, 5 s timeout),
-`havend grants approve|deny <id>`, `havend grants revoke <app>` and `havend doctor` off the
-main thread. In development that is the daemon's own executable; in a signed release it is
-`ai.slyy.havend`. A new pending request opens an alert that leads with the verified app key
-(`team:ABCDE12345/ai.slyy.mailr`, or `exe:<path>` marked unverified); the app's own name is
-labelled as its claim. Return does not allow; Esc denies. `HAVEN_BIN` points the tray at
-another `havend` for development; `HavenTray --self-test` runs the CLI plumbing headless (CI).
-
-**macOS (launchd).** The background service is off by default: the user turns it on in the
-tray menu, which registers `SMAppService.agent(plistName: "ai.slyy.havend.plist")` (macOS 13+);
-macOS may ask to allow it under System Settings → Login Items. The menu shows its state and turns it off again;
-"Start at Login" uses `SMAppService.mainApp`. Quitting the tray leaves the daemon running.
-
-**Linux (systemd user service).** No tray yet; use the CLI. No socket activation: `havend`
-binds its socket itself.
-
-```sh
-install -Dm755 target/release/havend ~/.local/bin/havend
-install -Dm644 packaging/linux/slyy-havend.service ~/.config/systemd/user/slyy-havend.service
-systemctl --user daemon-reload && systemctl --user enable --now slyy-havend.service
-```
-
-CI (`macos` job) builds the bundle, fails above 1.1 MB installed (`BUNDLE_LIMIT_MACOS`, sum of
-file bytes), runs the self-test against the bundled daemon, and uploads the zipped app. With the
-signing secrets it signs `havend` (`ai.slyy.havend`), the tray (`ai.slyy.haven`) and the app with
-hardened runtime, notarizes the zipped app and staples it.
