@@ -13,6 +13,8 @@ fn spawn_daemon(sock: &std::path::Path, data: &std::path::Path) -> Child {
     let child = Command::new(env!("CARGO_BIN_EXE_havend"))
         .env("HAVEN_SOCKET", sock)
         .env("HAVEN_DATA_DIR", data)
+        // Debug-build fake keystore: no keyring is touched by tests.
+        .env("HAVEN_TEST_KEYSTORE_DIR", data)
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -63,6 +65,7 @@ impl Daemon {
             .args(args)
             .env("HAVEN_SOCKET", &self.sock)
             .env("HAVEN_DATA_DIR", &self.data)
+            .env("HAVEN_TEST_KEYSTORE_DIR", &self.data)
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned()
@@ -173,14 +176,14 @@ fn consent_flow() {
         "{note}"
     );
 
-    // Granted now; the call stops at the (not yet built) Slyyd conduit.
+    // Granted now; the call stops because Haven is not paired with Slyyd.
     let chat = a.call(
         "chat/stream",
         r#"{"class":"fast","messages":[{"role":"user","content":"hi"}]}"#,
     );
     assert!(
         chat.contains("-32007")
-            && chat.contains("not configured")
+            && chat.contains("not paired")
             && chat.contains(r#""configured":false"#),
         "{chat}"
     );
@@ -202,7 +205,8 @@ fn consent_flow() {
         "{again}"
     );
 
-    // Config: Slyyd endpoint is set only through Haven's CLI/settings.
+    // Config: the developer override counts as configured, but without a
+    // pairing there is no device token to connect with.
     let (ok, _) = d.cli(&["config", "slyyd", "slyyd.example.invalid:7443"]);
     assert!(ok);
     let chat = a.call(
@@ -210,7 +214,7 @@ fn consent_flow() {
         r#"{"class":"fast","messages":[{"role":"user","content":"hi"}]}"#,
     );
     assert!(
-        chat.contains("-32007") && chat.contains("not available yet"),
+        chat.contains("-32007") && chat.contains(r#""configured":true"#),
         "{chat}"
     );
 
@@ -257,7 +261,7 @@ fn contract_shapes_and_cancel() {
         class.contains("-32602") && class.contains("unknown class"),
         "{class}"
     );
-    // Nothing streams before phase 3: every id is unknown or finished.
+    // No stream was started on this connection: unknown ids are not cancelled.
     assert!(a
         .call("chat/cancel", r#"{"stream_id":"s1"}"#)
         .contains(r#""cancelled":false"#));

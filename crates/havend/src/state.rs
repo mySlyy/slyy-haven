@@ -1,5 +1,7 @@
-//! Shared daemon state: grants (persisted), pending consent requests, config.
-//! Files hold no secrets. Writes are atomic (temp + rename), mode 0600.
+//! Shared daemon state: grants (persisted), pending consent requests, config
+//! (Slyyd pairing: URL, SPKI pins, device id). Files hold no secrets: the
+//! device token lives in the OS keystore. Writes are atomic (temp + rename),
+//! mode 0600.
 //!
 //! Every change is written to disk first and committed to memory only after
 //! the write succeeded. Nothing here writes to a socket: callers get the
@@ -7,6 +9,7 @@
 
 use haven_core::grants::{Ask, Store};
 use haven_core::json::{self, Value};
+use haven_core::{crypto, link};
 use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
@@ -63,13 +66,56 @@ impl std::fmt::Display for Slyyd {
     }
 }
 
+/// The Slyyd this Haven is paired with (hub ADR 0005). Not secret; the
+/// device token is in the keystore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paired {
+    /// `wss://<dart-host>/v1/racp/ws`
+    pub url: String,
+    pub spki: Option<[u8; 32]>,
+    pub spki_next: Option<[u8; 32]>,
+    pub device_id: String,
+}
+
+impl Paired {
+    fn to_value(&self) -> Value {
+        let pin = |p: &Option<[u8; 32]>| match p {
+            Some(p) => Value::str(crypto::b64(p)),
+            None => Value::Null,
+        };
+        Value::obj([
+            ("url", Value::str(&self.url)),
+            ("spki", pin(&self.spki)),
+            ("spki_next", pin(&self.spki_next)),
+            ("device_id", Value::str(&self.device_id)),
+        ])
+    }
+
+    fn from_value(v: &Value) -> Option<Paired> {
+        let pin = |k: &str| match v.get(k) {
+            None | Some(Value::Null) => Some(None),
+            Some(x) => x.as_str().and_then(link::parse_pin).map(Some),
+        };
+        let url = v.get("url")?.as_str()?;
+        link::Endpoint::parse(url)?;
+        Some(Paired {
+            url: url.to_string(),
+            spki: pin("spki")?,
+            spki_next: pin("spki_next")?,
+            device_id: v.get("device_id")?.as_str()?.to_string(),
+        })
+    }
+}
+
 pub struct State {
     dir: PathBuf,
     pub grants: Store,
     /// Open consent requests in creation order (ids increase).
     pub pending: Vec<(String, Pending)>,
     next_id: u64,
+    /// Developer override (`config/set slyyd`); a pairing wins over it.
     pub slyyd: Option<Slyyd>,
+    pub paired: Option<Paired>,
 }
 
 pub type Shared = Arc<Mutex<State>>;
@@ -102,22 +148,27 @@ impl State {
         };
         // A damaged config.json stops the daemon just like a damaged
         // grants.json: silently dropping it would hide a broken setup.
-        let slyyd = match std::fs::read_to_string(dir.join("config.json")) {
+        let (slyyd, paired) = match std::fs::read_to_string(dir.join("config.json")) {
             Ok(s) => {
                 let bad = |m: &str| {
                     io::Error::new(io::ErrorKind::InvalidData, format!("config.json: {m}"))
                 };
                 let v = json::parse(&s).map_err(|_| bad("not JSON"))?;
-                match v.get("slyyd") {
+                let slyyd = match v.get("slyyd") {
                     None | Some(Value::Null) => None,
                     Some(x) => Some(
                         x.as_str()
                             .and_then(Slyyd::parse)
                             .ok_or_else(|| bad("slyyd must be host:port"))?,
                     ),
-                }
+                };
+                let paired = match v.get("paired") {
+                    None | Some(Value::Null) => None,
+                    Some(x) => Some(Paired::from_value(x).ok_or_else(|| bad("bad paired"))?),
+                };
+                (slyyd, paired)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (None, None),
             Err(e) => return Err(e),
         };
         Ok(State {
@@ -126,6 +177,7 @@ impl State {
             pending: Vec::new(),
             next_id: 0,
             slyyd,
+            paired,
         })
     }
 
@@ -142,17 +194,37 @@ impl State {
         Ok(revoked)
     }
 
-    pub fn set_slyyd(&mut self, s: Option<Slyyd>) -> io::Result<()> {
-        let v = match &s {
+    fn write_config(&self, slyyd: &Option<Slyyd>, paired: &Option<Paired>) -> io::Result<()> {
+        let v = match slyyd {
             Some(s) => Value::str(s.to_string()),
             None => Value::Null,
         };
+        let p = paired.as_ref().map_or(Value::Null, Paired::to_value);
         write_atomic(
             &self.dir.join("config.json"),
-            &Value::obj([("version", Value::Num(1.0)), ("slyyd", v)]).to_json(),
-        )?;
+            &Value::obj([("version", Value::Num(1.0)), ("slyyd", v), ("paired", p)]).to_json(),
+        )
+    }
+
+    pub fn set_slyyd(&mut self, s: Option<Slyyd>) -> io::Result<()> {
+        self.write_config(&s, &self.paired)?;
         self.slyyd = s;
         Ok(())
+    }
+
+    pub fn set_paired(&mut self, p: Option<Paired>) -> io::Result<()> {
+        self.write_config(&self.slyyd, &p)?;
+        self.paired = p;
+        Ok(())
+    }
+
+    /// The endpoint in effect: the paired Slyyd wins over the developer
+    /// override (`host:port` for display).
+    pub fn endpoint(&self) -> Option<String> {
+        match &self.paired {
+            Some(p) => link::Endpoint::parse(&p.url).map(|e| e.url.host_header()),
+            None => self.slyyd.as_ref().map(Slyyd::to_string),
+        }
     }
 
     /// Drop expired requests, then the oldest ones beyond the cap.
@@ -267,9 +339,24 @@ mod tests {
         assert_eq!(waiters.len(), 2, "each connection notified once");
         assert!(s.decide(&a, true).unwrap().is_none());
         s.set_slyyd(Slyyd::parse("vm:9000")).unwrap();
+        let paired = Paired {
+            url: "wss://dart.example.com/v1/racp/ws".into(),
+            spki: Some([3; 32]),
+            spki_next: None,
+            device_id: "d1".into(),
+        };
+        s.set_paired(Some(paired.clone())).unwrap();
         let back = State::load(dir.clone()).unwrap();
         assert!(back.grants.allows_class("exe:/x", "fast"));
         assert_eq!(back.slyyd, Slyyd::parse("vm:9000"));
+        assert_eq!(back.paired, Some(paired));
+        assert_eq!(
+            back.endpoint().as_deref(),
+            Some("dart.example.com"),
+            "pairing wins"
+        );
+        let text = std::fs::read_to_string(dir.join("config.json")).unwrap();
+        assert!(!text.contains("pdt1."), "no token in files");
         let mode = std::fs::metadata(dir.join("grants.json"))
             .unwrap()
             .permissions()
