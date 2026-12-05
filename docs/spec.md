@@ -67,7 +67,7 @@ Haven talks only to Slyyd, never to Pi-Host directly.
 | ID | Requirement | Status |
 | --- | --- | --- |
 | I1 | Identify every caller from the OS: same uid; macOS audit token → code signature against the Slyy Team ID; Linux exe path. Release builds with a Team ID admit only verified Slyy apps | Done |
-| G1 | First request creates a consent request; the user decides through Haven itself (CLI today; consent UI open); `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (tray app: see README) |
+| G1 | First request creates a consent request; the user decides in Haven's own UI; `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (tray app: see README) |
 | G2 | Grants per app (classes, agent); revoke takes effect on the next call; `grants.json` 0600 | Done |
 | G3 | Org policy can only narrow grants | Later |
 | H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend` / `ai.slyy.haven`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |

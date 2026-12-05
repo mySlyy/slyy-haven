@@ -2,7 +2,8 @@
 
 As of 2026-12-04. Moved from the claude.ai spec page (tab "Build plan"), which is no longer maintained.
 
-Haven stays under 1 MB installed per architecture by using what the OS already ships (TLS, keystore), a thread-based core with no async runtime, and by staying a conduit: Slyyd in the DART does
+Haven stays under 1 MB installed per architecture by using what the OS already ships (TLS, keystore,
+native UI), a thread-based core with no async runtime, and by staying a conduit: Slyyd in the DART does
 the model calls, agent runs and data fetching.
 
 ## Target
@@ -40,7 +41,7 @@ Measured: `havend` 471,616 B on Linux x86-64 on 2026-12-04 (281 KB of it is the 
 | HTTP / WebSocket | reqwest, tungstenite | own HTTP/1.1 head + RFC 6455 client |
 | Storage | bundled SQLite (~1.2 MB) | JSON files |
 | JSON | serde + serde_json (~200 KB) | own codec, ~45 KB |
-| UI | Electron / WebView (MBs) | none: no tray app (2026-12-05); CLI only |
+| UI | Electron / WebView (MBs) | AppKit on macOS, Win32 on Windows |
 | Data sources | connectors in the client | none: Slyyd |
 
 Hand-written parsers sit on trust boundaries, so each has a fuzz target from day one.
