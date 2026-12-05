@@ -13,6 +13,8 @@ env:
   # Current gate for the daemon binary (bytes). Tightened per phase; see README.
   HAVEND_LIMIT_LINUX: "524288"   # 512 KB
   HAVEND_LIMIT_MACOS: "524288"   # 512 KB
+  # Installed size of Slyy Haven.app (tray + havend + plists + strings): 1 MB soft, 1.1 MB hard.
+  BUNDLE_LIMIT_MACOS: "1153434"  # 1.1 MB
 
 jobs:
   linux:
@@ -82,6 +84,7 @@ jobs:
     env:
       HAVEN_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       HAS_SIGNING: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
+      APP: target/aarch64-apple-darwin/bundle/Slyy Haven.app
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -89,7 +92,54 @@ jobs:
       - run: cargo build --release --target aarch64-apple-darwin
       - run: scripts/size-check.sh target/aarch64-apple-darwin/release/havend "$HAVEND_LIMIT_MACOS"
 
+      # Tray app + havend + launch agent; gate on the installed size (sum of file bytes).
+      - name: Bundle Slyy Haven.app
+        run: |
+          xcrun swiftc --version
+          scripts/bundle-macos.sh --target aarch64-apple-darwin --no-cargo --limit "$BUNDLE_LIMIT_MACOS"
+      - name: Smoke test (bundled havend + tray CLI plumbing)
+        run: |
+          set -euo pipefail
+          plutil -lint "$APP/Contents/Info.plist" "$APP/Contents/Library/LaunchAgents/ai.slyy.havend.plist"
+          codesign --verify --strict --verbose=2 "$APP"
+          # Release builds with a Team ID admit only signed Slyy apps: no unsigned test peer.
+          if [ -n "$HAVEN_TEAM_ID" ]; then echo "Team ID set: skipping the daemon round trip"; exit 0; fi
+          T="$(mktemp -d)"
+          export HAVEN_SOCKET="$T/h.sock" HAVEN_DATA_DIR="$T/data"
+          TRAY="$APP/Contents/MacOS/HavenTray"
+          # Not running yet: the self-test must say so (exit 2).
+          set +e; "$TRAY" --self-test; rc=$?; set -e
+          [ "$rc" = 2 ] || { echo "::error::self-test without daemon exited $rc"; exit 1; }
+          "$APP/Contents/MacOS/havend" serve 2> "$T/havend.log" &
+          PID=$!
+          PYPID=""
+          trap 'kill $PID $PYPID 2>/dev/null || true; cat "$T/havend.log"' EXIT
+          for _ in $(seq 50); do [ -S "$HAVEN_SOCKET" ] && break; sleep 0.1; done
+          # An app asks for models and agent access, and stays connected while pending.
+          python3 - > "$T/req.log" <<'PY' &
+          import json, os, socket, time
+          s = socket.socket(socket.AF_UNIX); s.connect(os.environ["HAVEN_SOCKET"])
+          f = s.makefile("rw")
+          def call(i, m, p):
+              f.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}) + "\n"); f.flush()
+              print(f.readline(), flush=True)
+          call(1, "haven/initialize", {"protocol": "haven.v1", "app": {"name": "Smoke Test"}})
+          call(2, "grants/request", {"classes": ["smart", "fast"], "agent": True})
+          time.sleep(30)
+          PY
+          PYPID=$!
+          for _ in $(seq 50); do grep -q pending "$T/req.log" && break; sleep 0.1; done
+          "$TRAY" --self-test | tee "$T/self.log"
+          grep -q "pending r1: Smoke Test wants to use AI models (smart, fast) and agent access" "$T/self.log"
+          grep -q "Unverified app: exe:" "$T/self.log"
+          # Approve the way the tray does: through the bundled CLI.
+          "$APP/Contents/MacOS/havend" grants approve r1
+          "$TRAY" --self-test | tee "$T/self2.log"
+          grep -q "pending: 0" "$T/self2.log"
+          grep -q "^app exe:.*agent" "$T/self2.log"
+
       # Signing + notarization run only when the secrets exist (see README: Release signing).
+      # Inner binaries first (havend: ai.slyy.havend, tray: ai.slyy.haven), then the app.
       - name: Sign and notarize
         if: ${{ env.HAS_SIGNING == 'true' }}
         env:
@@ -108,17 +158,27 @@ jobs:
           security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC"
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
-          BIN=target/aarch64-apple-darwin/release/havend
-          codesign --force --options runtime --timestamp \
-            --identifier ai.slyy.havend \
-            --sign "Developer ID Application" --keychain "$KC" "$BIN"
-          codesign --verify --strict --verbose=2 "$BIN"
+          sign() { codesign --force --options runtime --timestamp \
+            --sign "Developer ID Application" --keychain "$KC" "$@"; }
+          sign --identifier ai.slyy.havend "$APP/Contents/MacOS/havend"
+          sign --identifier ai.slyy.haven "$APP/Contents/MacOS/HavenTray"
+          sign --identifier ai.slyy.haven "$APP"
+          codesign --verify --strict --deep --verbose=2 "$APP"
+          codesign -dv "$APP/Contents/MacOS/havend" 2>&1 | grep -q '^Identifier=ai.slyy.havend$'
           echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-          ditto -c -k --keepParent "$BIN" "$RUNNER_TEMP/havend.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/havend.zip" --wait \
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/SlyyHaven.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/SlyyHaven.zip" --wait \
             --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
-          scripts/size-check.sh "$BIN" "$HAVEND_LIMIT_MACOS"
+          xcrun stapler staple "$APP"
+          scripts/size-check.sh "$APP/Contents/MacOS/havend" "$HAVEND_LIMIT_MACOS"
+          scripts/bundle-size.sh "$APP" "$BUNDLE_LIMIT_MACOS"
 
+      - name: Zip app
+        run: ditto -c -k --keepParent "$APP" "SlyyHaven-macos-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slyy-haven-macos-arm64
+          path: SlyyHaven-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: havend-macos-arm64

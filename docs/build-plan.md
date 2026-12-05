@@ -1,0 +1,76 @@
+# Slyy Haven — build plan (< 1 MB)
+
+As of 2026-12-04. Moved from the claude.ai spec page (tab "Build plan"), which is no longer maintained.
+
+Haven stays under 1 MB installed per architecture by using what the OS already ships (TLS, keystore,
+native UI), a thread-based core with no async runtime, and by staying a conduit: Slyyd in the DART does
+the model calls, agent runs and data fetching.
+
+## Target
+
+- The cap is the installed size on each client, per architecture: daemon + tray app + resources. Soft cap
+  1 MB; CI fails above 1.1 MB. Download size is not gated.
+- Per-architecture builds, no universal binary. Apple silicon first.
+- Stable Rust only (no build-std, no nightly in shipped builds).
+- Runtime: idle ≤ 4 MB RSS, ≤ 1 MB per active stream, cold start ≤ 50 ms.
+
+## Size budget (plan)
+
+| Component | KB | How |
+| --- | --- | --- |
+| Rust std + runtime base | 280 | measured stable floor (empty program); opt-level z, fat LTO, codegen-units 1, panic abort, strip |
+| Socket server, JSON-RPC 2.0, peer identity | 40 | blocking I/O, thread per connection |
+| JSON codec | 45 | own codec, no serde |
+| HTTP/1.1 head + request writer, WebSocket | 45 | over OS TLS (Security.framework / SChannel / libssl via dlopen) |
+| Grants, usage view | 45 | flat JSON files; no SQLite |
+| Slyyd link (RACP client, pairing, SPKI pins, keystore) | 100 | |
+| Generated haven.v1 / RACP types | ~30 | from the hub contracts |
+| CLI | 20 | same binary |
+| **Daemon** | **~640** | |
+| Tray app (Swift/AppKit; Win32 on Windows) | 160 | no SwiftUI; Swift runtime is in the OS |
+| Strings EN/DE, icon, plists | 40 | |
+| **Installed** | **~840** | |
+
+Measured: `havend` 471,616 B on Linux x86-64 on 2026-12-04 (281 KB of it is the stable-Rust floor).
+
+## Design choices that buy the size
+
+| Area | Usual choice | Haven |
+| --- | --- | --- |
+| Async runtime | tokio + hyper (~1.5 MB) | blocking I/O, one thread per connection |
+| TLS | rustls + ring (~1 MB) | OS TLS, ~30 KB glue |
+| HTTP / WebSocket | reqwest, tungstenite | own HTTP/1.1 head + RFC 6455 client |
+| Storage | bundled SQLite (~1.2 MB) | JSON files |
+| JSON | serde + serde_json (~200 KB) | own codec, ~45 KB |
+| UI | Electron / WebView (MBs) | AppKit on macOS, Win32 on Windows |
+| Data sources | connectors in the client | none: Slyyd |
+
+Hand-written parsers sit on trust boundaries, so each has a fuzz target from day one.
+
+## Phases
+
+1. **Size spike — done.** Socket, JSON-RPC, OS TLS, CLI on stable Rust.
+2. **Local broker — mostly done.** App identity, grants, consent, Haven-only config (PR #1, #3, #4). Tray app
+   and launch agent: in progress. Usage view, self-update: not started.
+3. **Slyyd link (B4).** Pairing, RACP client over WSS with SPKI pins, keystore, `chat/stream` →
+   `completion/stream`. Unblocked by hub ADR 0005 and spec 001; needs a Slyyd with `completion/*` (B3) for
+   end-to-end tests.
+4. **App assistants (haven.v1.1, hub ADR 0008).** `assist/*`, `app_tools/call`; needs hub spec 002.
+5. **Mailr and Shot through Haven; enterprise; Windows / Linux UI; HavenKit on mobile.**
+
+## Size guardrails in CI
+
+- `scripts/size-check.sh` fails the build over the `HAVEND_LIMIT_*` gate (512 KB today).
+- cargo-deny bans tokio, hyper, reqwest, rustls, ring, openssl, tungstenite, native-tls, security-framework,
+  serde_json, rusqlite, zbus, regex, chrono, encoding_rs, …
+- Fuzz targets json, rpc, http, grants: 30 s each on push / PR, 10 min nightly (pinned nightly).
+- Not built yet: per-PR size delta comment, cargo-bloat report, memory / latency benches.
+
+## Risks
+
+| Risk | Fallback |
+| --- | --- |
+| `libssl.so.3` missing on a Linux distro | try `.so.1.1`; else a separate rustls build for Linux |
+| Bugs in hand-written parsers | fuzzing, strict size limits, external review before release |
+| SecureTransport deprecated, TLS 1.2 max (P13) | move to Network.framework before release |
+| Budget creep | every new feature states its KB in the PR and must fit the gate |
