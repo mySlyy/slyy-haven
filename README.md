@@ -77,7 +77,7 @@ is part of the size budget; do not change it without a size note.
 
 The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
 is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP,
-TLS glue, identity, grants). Plan target: ~660 KB installed, no tray app (soft cap 1 MB); gate today 512 KB.
+TLS glue, identity, grants). Plan target: ~840 KB installed incl. the tray app (soft cap 1 MB); gate today 512 KB.
 
 CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`).
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).

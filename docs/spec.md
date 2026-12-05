@@ -36,7 +36,7 @@ Non-goals
 ## Architecture
 
 ```
-Slyy Desktop · Mailr · Shot · haven CLI
+Slyy Desktop · Mailr · Shot · Haven tray / CLI
         │  haven.v1 (JSON-RPC 2.0, local socket 0600, peer identity from the OS)
         ▼
    Slyy Haven (havend): app identity · grants · Slyyd link · folder sync
@@ -59,7 +59,8 @@ Haven talks only to Slyyd, never to Pi-Host directly.
 | Slyy Desktop (gateway build) | Agent sessions and runs on Pi-Host through Haven (hub ADR 0003); write confirms | |
 | Slyy-Mailr | `assist/*` (haven.v1.1, hub ADR 0008) with read-only app tools; `chat/stream` for one-shot calls | Holds its own mail credentials |
 | Slyy-Shot | `chat/stream` class vision (once RACP has image parts, hub spec 001) | |
-| haven CLI | Consent decisions, grants, pairing, status, doctor | Same binary as the daemon, so it counts as Haven itself. No tray app (2026-12-05) |
+| Haven tray app (macOS menu bar; Windows later) | Consent prompts, grants, pairing, status | Approves through the bundled CLI, so it counts as Haven itself |
+| haven CLI | Development, CI, pairing | Same binary as the daemon |
 | Mobile apps | HavenKit inside each app (P3 open) | iOS allows no shared daemon |
 
 ## Functional requirements
@@ -92,8 +93,8 @@ notifications are in the README. A client asks for `haven.v1` or `haven.v1.N`; a
 
 **First use (Shot):** Shot connects to the socket in the shared app-group container and calls
 `haven/initialize` → Haven reads Shot's identity from the socket peer → `grants/request {classes:["vision"]}`
-→ `pending` + `request_id` → the user approves with `haven grants approve <id>` (the consent UI is open) →
-`grants/decided` to Shot.
+→ `pending` + `request_id` → the tray shows "Slyy Shot wants to use AI models (vision)", leading with the
+verified app key → Allow → `grants/decided` to Shot.
 
 **Pairing:** the owner's desktop (or org policy) shows a QR `{"slyy":1,"url","token","exp","spki","spki_next"}`
 → `haven pair <code>` → Haven connects to the DART, checks the pin, calls `connection/pair` with the `ppt1.`
@@ -108,9 +109,8 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 ## Install, discovery, updates
 
-- Packaging and start-up are open after dropping the tray app (2026-12-05): a launchd user agent on macOS
-  and a systemd user unit on Linux are drafted on branch `feat/tray`. Any Slyy app may install Haven; the
-  others reuse it (P15 open).
+- macOS: `Slyy Haven.app` holds `havend` (daemon + CLI) and the tray app; the tray registers `havend` as a
+  launch agent with SMAppService (macOS 13+). Any Slyy app may install it; the others reuse it (P15 open).
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14);
   Linux `$XDG_RUNTIME_DIR/slyy-haven.sock`, else `/tmp/slyy-haven-<uid>/haven.sock` (0700, owner checked).
 - State: `~/Library/Application Support/Slyy Haven` (Linux `$XDG_DATA_HOME/slyy-haven`): `grants.json`,
@@ -133,7 +133,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 | Measure | Target |
 | --- | --- |
-| Installed per architecture | ≤ 1 MB soft cap, CI fails above 1.1 MB (plan ~660 KB, no tray) |
+| Installed per architecture | ≤ 1 MB soft cap, CI fails above 1.1 MB (plan ~840 KB incl. tray) |
 | `havend` binary | CI gate 512 KB today (471,616 B on Linux x86-64 on 2026-12-04) |
 | Memory idle / per stream | ≤ 4 MB / ≤ 1 MB |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
@@ -146,8 +146,8 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 The register is the hub's `docs/decisions_open.md`. Haven-relevant ones as of 2026-12-04: P3 (HavenKit on
 mobile), P8 (usage metering), P10 (audit of grant decisions to the AUD VM), P11 / P12 / P23 (folder sync),
 P13 (Network.framework instead of SecureTransport), P15 (which app installs Haven first), P16 (third-party
-apps), P17 (Linux UI), P18 (Windows identity), P20 (version skew), P21 (filtering client data). New: consent UI and install / start-up after dropping the tray app.
-P22 is moot. Self-update feed format is not in the register yet.
+apps), P17 (Linux UI), P18 (Windows identity), P20 (version skew), P21 (filtering client data), P22 (tray
+scope). Self-update feed format is not in the register yet.
 
 ## Decision log (Haven-local)
 
@@ -157,9 +157,8 @@ P22 is moot. Self-update feed format is not in the register yet.
 | 2026-11-27 | Haven is a conduit only; data fetching and document extraction happen in Slyyd |
 | 2026-11-28 | Mailr holds its own mail credentials; Slyyd holds MCP auth and provider keys |
 | 2026-11-28 | Model calls go through Slyyd only; OpenAI-compatible endpoint dropped |
-| 2026-11-28 | Users control Haven through a tray app; the CLI remains for development and CI (reversed 2026-12-05) |
+| 2026-11-28 | Users control Haven through a tray app; the CLI remains for development and CI |
 | 2026-11-28 | One-way folder sync, files over 25 MB skipped, per-folder grant period |
 | 2026-11-30 | Hub ADR 0005: pairing, `pdt1.` token in the OS keystore (supersedes "no keystore"), SPKI pins, one Team ID |
 | 2026-12-03 | Hub ADR 0008: app assistants run on Pi-Host; haven.v1.1 `assist/*`, `app_tools/call` |
 | 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions |
-| 2026-12-05 | No tray app; draft PR #7 closed, branch `feat/tray` kept |

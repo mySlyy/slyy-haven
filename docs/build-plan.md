@@ -8,7 +8,7 @@ the model calls, agent runs and data fetching.
 
 ## Target
 
-- The cap is the installed size on each client, per architecture: daemon + resources. Soft cap
+- The cap is the installed size on each client, per architecture: daemon + tray app + resources. Soft cap
   1 MB; CI fails above 1.1 MB. Download size is not gated.
 - Per-architecture builds, no universal binary. Apple silicon first.
 - Stable Rust only (no build-std, no nightly in shipped builds).
@@ -27,8 +27,9 @@ the model calls, agent runs and data fetching.
 | Generated haven.v1 / RACP types | ~30 | from the hub contracts |
 | CLI | 20 | same binary |
 | **Daemon** | **~640** | |
-| Strings EN/DE, plists | 20 | |
-| **Installed** | **~660** | no tray app (decision 2026-12-05) |
+| Tray app (Swift/AppKit; Win32 on Windows) | 160 | no SwiftUI; Swift runtime is in the OS |
+| Strings EN/DE, icon, plists | 40 | |
+| **Installed** | **~840** | |
 
 Measured: `havend` 471,616 B on Linux x86-64 on 2026-12-04 (281 KB of it is the stable-Rust floor).
 
@@ -49,8 +50,8 @@ Hand-written parsers sit on trust boundaries, so each has a fuzz target from day
 ## Phases
 
 1. **Size spike — done.** Socket, JSON-RPC, OS TLS, CLI on stable Rust.
-2. **Local broker — mostly done.** App identity, grants, consent, Haven-only config (PR #1, #3, #4). No tray app (2026-12-05); consent UI and how the
-   daemon is installed and started are open. Usage view, self-update: not started.
+2. **Local broker — mostly done.** App identity, grants, consent, Haven-only config (PR #1, #3, #4). Tray app
+   and launch agent: in progress. Usage view, self-update: not started.
 3. **Slyyd link (B4).** Pairing, RACP client over WSS with SPKI pins, keystore, `chat/stream` →
    `completion/stream`. Unblocked by hub ADR 0005 and spec 001; needs a Slyyd with `completion/*` (B3) for
    end-to-end tests.
