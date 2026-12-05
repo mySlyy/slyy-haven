@@ -1,4 +1,4 @@
-//! Generated from contracts/haven/v1/haven.schema.json (sha256 6ea61ad92753756294832ded6f19a3da9aab67821ad609c8bf8ba8c36baa6708) by mySlyy/.github
+//! Generated from contracts/haven/v1/haven.schema.json (sha256 c4b2b840942c5d369ecff464f8cc9a5ab60679db112d546c057da2b62fc8e857) by mySlyy/.github
 //! scripts/gen_contracts.py v2. Do not edit: change the hub schema and regenerate.
 //! Decoders ignore unknown keys (newer minor on the other side); value rules
 //! (lengths, patterns, ranges) are not checked here.
@@ -420,7 +420,7 @@ impl InitializeParams {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InitializeParamsApp {
-    /// Display only. No control or format (bidi) characters. Identity is the socket peer, never this: the consent sheet shows the verified app key and signature_verified next to it.
+    /// Display only. No control or format (bidi) characters. Identity is the socket peer, never this: the consent listing shows the verified app key and signature_verified next to it.
     pub name: Option<String>,
     pub version: Option<String>,
 }
@@ -1607,7 +1607,7 @@ impl AssistContext {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssistRunParams {
-    /// Pi-Host agent profile, e.g. mailr. Slyyd decides which profiles an app key may run.
+    /// Agent profile in the DART (slyyd config, run by pi), e.g. mailr. Slyyd decides which profiles an app key may run.
     pub agent: String,
     pub prompt: String,
     pub context: Option<AssistContext>,
@@ -1781,7 +1781,7 @@ pub struct Proposal {
     pub notes: Option<String>,
     pub proposal_id: Option<String>,
     pub detail: Option<String>,
-    /// <source>__<tool> on Pi-Host
+    /// <source>__<tool> in slyyd
     pub tool: Option<String>,
     pub arguments: Option<Value>,
 }

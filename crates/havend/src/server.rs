@@ -27,7 +27,7 @@ const STACK: usize = 256 * 1024;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The listening socket: launchd's when started as the macOS launch agent
-/// (socket activation), else bound here (CLI-started daemon, dev, Linux).
+/// (socket activation), else bound here (CLI-started daemon, dev, CI).
 ///
 /// Why launchd owns it on macOS: the socket lives in the app-group container
 /// (~/Library/Group Containers/<TeamID>.ai.slyy). macOS guards writes there;
@@ -38,7 +38,6 @@ pub fn listener(path: &Path) -> std::io::Result<UnixListener> {
     // Ask launchd only when it started us (it sets XPC_SERVICE_NAME to the job
     // label): the call sets up launchd IPC, which a daemon started any other
     // way (CLI, dev, CI) should not pay for.
-    #[cfg(target_os = "macos")]
     if std::env::var_os("XPC_SERVICE_NAME").is_some_and(|v| v == crate::install::LABEL) {
         if let Some(l) = launchd_socket()? {
             return Ok(l);
@@ -49,7 +48,6 @@ pub fn listener(path: &Path) -> std::io::Result<UnixListener> {
 
 /// `launch_activate_socket("Listeners")`: Some when launchd manages our
 /// socket, None when not started by launchd (ESRCH) or no such entry (ENOENT).
-#[cfg(target_os = "macos")]
 fn launchd_socket() -> std::io::Result<Option<UnixListener>> {
     use std::os::unix::io::FromRawFd;
     extern "C" {
@@ -108,9 +106,9 @@ pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
     Ok(l)
 }
 
-/// v1: on macOS release builds with a Team ID, only verified Slyy apps connect.
+/// v1: release builds with a Team ID admit only verified Slyy apps.
 fn admitted(p: &Peer) -> bool {
-    if cfg!(target_os = "macos") && !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
+    if !cfg!(debug_assertions) && !crate::paths::TEAM_ID_UNSET {
         return p.signature_verified;
     }
     true

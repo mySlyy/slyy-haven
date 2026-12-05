@@ -2,11 +2,12 @@
 //!
 //! Socket — macOS: the shared Slyy app-group container, the one place
 //! sandboxed apps (Mailr) can reach: ~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock.
-//! Linux: $XDG_RUNTIME_DIR/slyy-haven.sock, else /tmp/slyy-haven-<uid>/haven.sock
-//! in a 0700 directory the daemon checks it owns. HAVEN_SOCKET overrides both.
+//! HAVEN_SOCKET overrides it.
 //!
-//! State (grants, config; no secrets) — macOS: ~/Library/Application Support/Slyy Haven;
-//! Linux: $XDG_DATA_HOME/slyy-haven or ~/.local/share/slyy-haven. HAVEN_DATA_DIR overrides.
+//! State (grants, config; no secrets): ~/Library/Application Support/Slyy Haven.
+//! HAVEN_DATA_DIR overrides it.
+//!
+//! macOS only (hub ADR 0011).
 
 use std::path::PathBuf;
 
@@ -53,12 +54,10 @@ pub fn socket_path() -> PathBuf {
 }
 
 /// The socket a launch agent serves (no HAVEN_SOCKET in its environment).
-#[cfg(target_os = "macos")]
 pub fn default_socket() -> PathBuf {
     default_socket_path()
 }
 
-#[cfg(target_os = "macos")]
 fn default_socket_path() -> PathBuf {
     home()
         .join("Library/Group Containers")
@@ -66,43 +65,13 @@ fn default_socket_path() -> PathBuf {
         .join("haven.sock")
 }
 
-#[cfg(not(target_os = "macos"))]
-fn default_socket_path() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
-        Some(d) => PathBuf::from(d).join("slyy-haven.sock"),
-        None => fallback_dir().join("haven.sock"),
-    }
-}
-
-/// Socket directory when there is no XDG runtime dir. Shared /tmp, so the
-/// daemon creates it 0700 and refuses it if another user got there first.
-#[cfg(not(target_os = "macos"))]
-fn fallback_dir() -> PathBuf {
-    PathBuf::from(format!("/tmp/slyy-haven-{}", crate::peer::own_uid()))
-}
-
-/// Create the socket's directory; a directory in shared /tmp must be ours
-/// and private.
+/// Create the socket's directory (0700).
 pub fn ensure_socket_dir(dir: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    #[cfg(not(target_os = "macos"))]
-    if dir == fallback_dir() {
-        use std::os::unix::fs::MetadataExt;
-        let m = std::fs::symlink_metadata(dir)?;
-        if !m.is_dir() || m.uid() != crate::peer::own_uid() || m.mode() & 0o077 != 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                format!(
-                    "{} is not a private directory owned by this user",
-                    dir.display()
-                ),
-            ));
-        }
-    }
     Ok(())
 }
 
@@ -113,15 +82,6 @@ pub fn data_dir() -> PathBuf {
     default_data_dir()
 }
 
-#[cfg(target_os = "macos")]
 fn default_data_dir() -> PathBuf {
     home().join("Library/Application Support/Slyy Haven")
-}
-
-#[cfg(not(target_os = "macos"))]
-fn default_data_dir() -> PathBuf {
-    match std::env::var_os("XDG_DATA_HOME") {
-        Some(d) => PathBuf::from(d).join("slyy-haven"),
-        None => home().join(".local/share/slyy-haven"),
-    }
 }

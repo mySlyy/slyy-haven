@@ -2,19 +2,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/mySlyy/.github/contracts/haven/v1/haven.schema.json",
   "title": "haven.v1",
-  "description": "App <-> Slyy Haven. JSON-RPC 2.0, one JSON object per line (NDJSON), max 8 MiB per line, local socket mode 0600. Field names snake_case. Authored here (ADR 0002); havend and HavenKit are generated from it. Statuses: implemented = in havend main@369afcb; phase 3 = needs Haven->Slyyd link (B4); phase 4 = Desktop pass-through (B6). Minor version haven.v1.1 adds assist/* and app_tools/call (ADR 0008); a client asks for haven.v1.1 and checks capabilities for \"assist\".",
+  "description": "App <-> Slyy Haven. JSON-RPC 2.0, one JSON object per line (NDJSON), max 8 MiB per line, local socket mode 0600. Field names snake_case. Authored here (ADR 0002); havend and HavenKit are generated from it. Statuses: implemented = dispatched in havend main@cf2c85c (the Haven->Slyyd link shipped in PR #8); phase 4 = Desktop pass-through (B6). macOS only (ADR 0011). Minor version haven.v1.1 adds assist/* and app_tools/call (ADR 0008); a client asks for haven.v1.1 and checks capabilities for \"assist\".",
   "x-transport": {
     "framing": "ndjson",
     "max_message_bytes": 8388608,
     "socket": {
       "macos": "~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock",
-      "linux": "$XDG_RUNTIME_DIR/slyy-haven.sock",
-      "override_env": "HAVEN_SOCKET",
-      "windows": "\\\\.\\pipe\\slyy-haven (planned, P18: pipe ACL + Authenticode peer check)"
+      "override_env": "HAVEN_SOCKET"
     },
     "first_call": "haven/initialize; every other method before it fails with NOT_INITIALIZED",
     "identity": "From the socket peer (uid, pid; macOS audit token -> code-signing identifier under the Slyy Team ID, P14), never from params. 'Haven only' methods require the peer to be Haven's own signed UI/CLI.",
-    "consent_display": "Consent UI shows peer.app (verified) and signature_verified; the self-declared name is secondary"
+    "consent_display": "Consent listing (haven grants list, havend log; no tray app, ADR 0009) shows peer.app (verified) and signature_verified; the self-declared name is secondary",
+    "platforms": "macOS only (ADR 0011). Linux and Windows are not supported targets for v1."
   },
   "x-methods": {
     "haven/initialize": {
@@ -78,7 +77,7 @@
       "caller": "granted app",
       "params": "ChatStreamParams",
       "result": "ChatStreamResult",
-      "status": "phase 3 (today: grant check, then SLYYD_UNAVAILABLE)",
+      "status": "implemented; forwards to Slyyd over the RACP link, which still needs RACP completion/stream in the DART (specs/001, B3)",
       "errors": [
         "GRANT_DENIED",
         "SLYYD_UNAVAILABLE",
@@ -92,13 +91,13 @@
       "result": {
         "cancelled": "boolean"
       },
-      "status": "phase 3 (not in havend yet)"
+      "status": "implemented (havend server.rs dispatch)"
     },
     "link/pair": {
       "caller": "haven",
       "params": "LinkPairParams",
       "result": "LinkStatus",
-      "status": "phase 3 (ADR 0005)",
+      "status": "implemented (ADR 0005)",
       "errors": [
         "INVALID_PARAMS (bad or expired code)",
         "SLYYD_UNAVAILABLE",
@@ -109,7 +108,7 @@
       "caller": "app | haven",
       "params": null,
       "result": "LinkStatus",
-      "status": "phase 3 (ADR 0005)"
+      "status": "implemented (ADR 0005); never carries the token"
     },
     "link/unpair": {
       "caller": "haven",
@@ -117,7 +116,7 @@
       "result": {
         "unpaired": "boolean"
       },
-      "status": "phase 3 (ADR 0005)"
+      "status": "implemented (ADR 0005)"
     },
     "agent/open": {
       "caller": "granted app (agent=true)",
@@ -149,7 +148,7 @@
       "caller": "granted app (agent=true)",
       "params": "AssistRunParams",
       "result": "AssistRunResult",
-      "status": "haven.v1.1, phase 3 (ADR 0008)",
+      "status": "haven.v1.1 (ADR 0008). Types generated, not served yet: havend answers -32601 (B4-assist)",
       "errors": [
         "GRANT_DENIED",
         "SLYYD_UNAVAILABLE",
@@ -161,13 +160,13 @@
       "caller": "the app that started the run",
       "params": "AssistRunRef",
       "result": {},
-      "status": "haven.v1.1, phase 3 (ADR 0008)"
+      "status": "haven.v1.1 (ADR 0008). Types generated, not served yet: -32601 (B4-assist)"
     },
     "assist/confirm": {
       "caller": "the app that started the run",
       "params": "AssistConfirmParams",
       "result": "AssistConfirmResult",
-      "status": "haven.v1.1, phase 3 (ADR 0008)",
+      "status": "haven.v1.1 (ADR 0008). Types generated, not served yet: -32601 (B4-assist)",
       "errors": [
         "INVALID_PARAMS (unknown or expired proposal: 15 min after done, or connection closed)",
         "FORBIDDEN",
@@ -353,7 +352,7 @@
             "name": {
               "type": "string",
               "maxLength": 64,
-              "description": "Display only. No control or format (bidi) characters. Identity is the socket peer, never this: the consent sheet shows the verified app key and signature_verified next to it.",
+              "description": "Display only. No control or format (bidi) characters. Identity is the socket peer, never this: the consent listing shows the verified app key and signature_verified next to it.",
               "pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
             },
             "version": {
@@ -974,7 +973,7 @@
         "agent": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9_]{0,31}$",
-          "description": "Pi-Host agent profile, e.g. mailr. Slyyd decides which profiles an app key may run."
+          "description": "Agent profile in the DART (slyyd config, run by pi), e.g. mailr. Slyyd decides which profiles an app key may run."
         },
         "prompt": {
           "type": "string",
@@ -1115,7 +1114,7 @@
         },
         "tool": {
           "type": "string",
-          "description": "<source>__<tool> on Pi-Host"
+          "description": "<source>__<tool> in slyyd"
         },
         "arguments": {
           "type": "object",

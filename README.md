@@ -4,17 +4,16 @@ One small local service on the user's devices: the only conduit from Slyy apps
 (Desktop, Mailr, Shot) to the user's DART, where Slyyd holds the keys, calls models,
 runs agents and fetches data. Apps talk to Haven over a local socket (`haven.v1`,
 JSON-RPC 2.0). Haven decides which app may do what. Its only secret is its own
-device token for Slyyd, kept in the OS keystore.
+device token for Slyyd, kept in the macOS Keychain. macOS only (hub ADR 0011).
 
 Spec, build plan and reviews: [`docs/spec.md`](docs/spec.md), [`docs/build-plan.md`](docs/build-plan.md), [`docs/CRIE/`](docs/CRIE/). Cross-repo decisions: the hub ([mySlyy/.github](https://github.com/mySlyy/.github)) `docs/adr/` and `docs/decisions_open.md`.
 
 ## Architecture
 
 Apps (Slyy Desktop, Mailr, Shot) talk only to Haven over the local socket. Haven talks only to
-Slyyd, the Rust service on the user's Slyy VM. Slyyd holds provider keys, makes model calls, runs
-agents (via the replaceable TypeScript Pi-Host behind it) and fetches data. Haven holds **one
-secret**: its own RACP device token (`pdt1.`), in the OS keystore (macOS Keychain, Linux Secret
-Service). No API keys, no passwords. Mailr keeps its own mail credentials; Slyyd its own MCP auth.
+Slyyd, the Rust service in the user's DART. Slyyd holds provider keys, makes model calls, runs
+agents (upstream `pi`, which it drives; hub ADR 0012) and fetches data. Haven holds **one
+secret**: its own RACP device token (`pdt1.`), in the macOS Keychain. No API keys, no passwords. Mailr keeps its own mail credentials; Slyyd its own MCP auth.
 This supersedes the earlier "no keystore" rule: hub ADR 0005 (P2) amends ground rule 11 to "Haven's
 only secret is its own device credential".
 
@@ -25,12 +24,12 @@ only secret is its own device credential".
 | JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | `link/changed` notification, `assist/*` (haven.v1.1), agent pass-through (phase 4) |
 | RACP link to Slyyd (phase 3, see below): pairing, keystore, SPKI pins, `chat/stream` → `completion/stream` | Consent UI: CLI only since the tray was removed (2026-12-05) |
 | Socket server, thread per connection, socket mode 0600, same-uid check | Usage view, self-update |
-| App identity: macOS audit token → code signature vs Slyy Team ID; Linux exe path | |
+| App identity: audit token → code signature vs Slyy Team ID | |
 | Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
 | `chat/stream` / `chat/cancel` forwarded to Slyyd over RACP; grants checked first | |
 | Wire types generated from the hub contract (`haven-core/src/proto.rs`, B1); CI checks pin and output | |
-| OS TLS (SecureTransport / system OpenSSL), HTTPS proxy; `doctor` shows pairing and link state (no secrets) | |
-| macOS: one signed, notarized `havend` that installs itself as a per-user launch agent (`haven install`, [`docs/install_macos.md`](docs/install_macos.md)); systemd user unit on Linux | |
+| OS TLS (SecureTransport), HTTPS proxy; `doctor` shows pairing and link state (no secrets) | |
+| One signed, notarized `havend` that installs itself as a per-user launch agent (`haven install`, [`docs/install_macos.md`](docs/install_macos.md)) | |
 
 ## haven.v1 methods
 
@@ -40,7 +39,7 @@ only secret is its own device credential".
 | `models/list` | any | classes and whether this app may use them; `slyyd_configured` = paired (or dev override set) |
 | `grants/request` | any | `{classes?, agent?}` → `granted` / `pending` + `request_id`; `GRANT_DENIED` with `data.retry_after` during 24 h after a denial; result arrives as `grants/decided` notification |
 | `grants/list` | any / Haven | own grant; Haven's CLI sees all apps and pending requests |
-| `grants/decide`, `grants/revoke`, `config/get`, `config/set`, `link/pair`, `link/unpair` | Haven only | macOS release: verified signature `ai.slyy.havend` (the CLI); elsewhere the daemon's own executable, which any process of the same user can start: an accepted boundary on Linux (decision P24, 2026-12-04) |
+| `grants/decide`, `grants/revoke`, `config/get`, `config/set`, `link/pair`, `link/unpair` | Haven only | Release builds: verified signature `ai.slyy.havend` (the CLI); development builds (no Team ID): the daemon's own executable, which any process of the same user can start (decision P24) |
 | `chat/stream` | granted apps | `class` defaults to `smart`; forwarded as RACP `completion/stream` (hub spec 001); result `{stream_id}`, then `chat/delta` notifications to this connection, ending in one with `finish`. `vision` / `embed` answer `PROVIDER_ERROR` (`data.hint` `CAPABILITY_UNAVAILABLE`) until RACP has them |
 | `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; forwarded as `completion/cancel`; only the connection that started the stream can cancel it. Closing the connection cancels its open streams |
 | `link/status` | any | `{state, url, device_id, spki_pinned, racp}`; never the token |
@@ -66,9 +65,8 @@ Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRAN
   (`config/get` reports the endpoint in effect); the override alone gives no token, so apps get
   `SLYYD_UNAVAILABLE` with `configured:true`.
 - **Trust.** TLS from the OS (WebPKI: trust store + hostname), then, before the token is sent,
-  SHA-256 of the leaf certificate's SPKI must equal `spki` or `spki_next` (Linux: OpenSSL
-  `i2d_X509_PUBKEY`; macOS: SecureTransport peer trust → `SecCertificateCopyKey`, SPKI rebuilt for
-  EC P-256/P-384 and RSA). No match: no token is sent, state `repair_needed`, no retries until
+  SHA-256 of the leaf certificate's SPKI must equal `spki` or `spki_next` (SecureTransport peer trust →
+  `SecCertificateCopyKey`, SPKI rebuilt for EC P-256/P-384 and RSA). No match: no token is sent, state `repair_needed`, no retries until
   paired again; never a WebPKI-only fallback. A code without pins (today's desktop QR) pairs with
   WebPKI only and `link/status` says `spki_pinned:false`.
 - **Link.** One I/O thread owns the WebSocket (RFC 6455 client in `haven-core/src/ws.rs`, bearer
@@ -89,7 +87,9 @@ Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRAN
 - **States** (`link/status`, `haven doctor`): `unpaired`, `paired` (not tried yet), `connecting`,
   `connected`, `revoked`, `repair_needed`.
 - **Tests.** `crates/havend/tests/link.rs` runs havend against a mock RACP-WS server
-  (plain ws on 127.0.0.1) and, on Linux, the pins against `openssl s_server`. Debug builds only:
+  (plain ws on 127.0.0.1). Pin matching and SPKI rebuilding are unit-tested in `haven-core/src/link.rs`;
+  an end-to-end pin test against a real TLS server needs a trust anchor the system store accepts and
+  returns with the Network.framework port (P13). Debug builds only:
   `HAVEN_TEST_KEYSTORE_DIR` keeps the token in a file instead of the keystore.
 
 ## Contract (B1)
@@ -113,6 +113,9 @@ Consumers (Mailr, ...) test their client against a real `havend`. The release bu
 
 ## Build
 
+macOS only (hub ADR 0011): `havend` refuses to compile elsewhere. `haven-core` stays portable
+(no OS code; Slyyd uses it on Linux), and CI runs its tests, lint and fuzzing on ubuntu.
+
 ```sh
 cargo test --workspace
 cargo build --release              # target/release/havend
@@ -132,10 +135,10 @@ is part of the size budget; do not change it without a size note.
 
 | Build | havend | Note |
 | --- | --- | --- |
-| Linux x86-64, stable | 461 KB (471,616 B) | main before phase 3 |
-| Linux x86-64, stable | 532 KB (544,688 B) | phase 3: RACP link ~+73 KB (I/O thread ~19 KB, pairing ~11 KB) |
-| Linux x86-64, stable | 500 KB (512,176 B) | phase 3 after dropping float code from the JSON codec (−32 KB) |
-| macOS arm64 | measured in CI | |
+| macOS arm64, stable | 447 KB (458,144 B) unsigned, 466 KB signed | 2026-12-05, phase 3, no tray |
+
+History (Linux x86-64, dropped with hub ADR 0011): 461 KB before phase 3, 532 KB with the RACP link,
+500 KB after dropping float code from the JSON codec.
 
 The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
 is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP,
@@ -149,7 +152,7 @@ Where it goes: ~0.5 MB is loading Security + CoreFoundation alone (a sleeping Ru
 
 The code-signature check of a connecting app runs in a child process (`havend verify-peer <audit token>`, `peer.rs` `isolated_identity`): one Developer ID check (Security framework, certificate chain) used to leave ~2 MB of dirty heap in the daemon for good (3.5–4.2 MB in use); now that memory leaves with the child. Cost: one short process per connecting app. Fails closed: spawn error, 5 s timeout or bad output = unverified (refused with a Team ID). The child's answer is hex-encoded, since the peer chooses its own identifier. The CLI checks only the daemon's uid (`identify_uid`), no child.
 
-CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT_*` in `.github/workflows/ci.yml`). macOS arm64 file size moves in 16 KB steps (Mach-O segments are page-aligned): 560 B more code (isolated signature check) crossed a page and showed as +16 KB; compare `size -m` (`__text`) for the real cost.
+CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT` in `.github/workflows/ci.yml`). macOS arm64 file size moves in 16 KB steps (Mach-O segments are page-aligned): 560 B more code (isolated signature check) crossed a page and showed as +16 KB; compare `size -m` (`__text`) for the real cost.
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
 
 ## Layout
@@ -158,7 +161,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `contracts/` — vendored hub schema + `hub_ref`
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS, keystore, RACP link (`link.rs`)
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`, `ws`); nightly only for fuzzing
-- `packaging/macos/havend.entitlements` — signing entitlements (app group `<TeamID>.ai.slyy`); `packaging/linux/` — systemd user unit
+- `packaging/macos/havend.entitlements` — signing entitlements (app group `<TeamID>.ai.slyy`)
 - `scripts/size-check.sh` — byte budget gate
 - `scripts/footprint_check.py` — memory gate (idle) + round trip with the CLI, on the shipped binary
 - `scripts/smoke_debug_havend.py` — consumer-flow smoke of the debug `havend` artifact (spec 003)
@@ -170,14 +173,6 @@ User guide: [`docs/install_macos.md`](docs/install_macos.md). Short: download th
 `havend install` (`crates/havend/src/install.rs`) copies the binary to `~/Library/Application Support/Slyy Haven/bin/havend`, writes `~/Library/LaunchAgents/ai.slyy.havend.plist` (absolute path, `RunAtLoad`, restart on crash, stderr to `~/Library/Logs/Slyy Haven/havend.log`) and loads it with `launchctl bootstrap gui/<uid>`. Debug builds refuse to install. `havend uninstall` reverses it; state and Keychain token stay.
 
 **launchd owns the socket** (`Sockets` in the plist, mode 0600; `server::listener` takes it with `launch_activate_socket`). macOS guards writes in the app-group container: a launchd-started `havend` that bound the socket itself blocked 3–18 s in `unlink` on the stale socket file. With socket activation, install-to-answer is ~0.4 s, apps can connect while `havend` restarts, and the CLI accepts uid 0 (launchd) as the socket's peer besides its own uid.
-
-**Linux (systemd user service).** No socket activation: `havend` binds its socket itself.
-
-```sh
-install -Dm755 target/release/havend ~/.local/bin/havend
-install -Dm644 packaging/linux/slyy-havend.service ~/.config/systemd/user/slyy-havend.service
-systemctl --user daemon-reload && systemctl --user enable --now slyy-havend.service
-```
 
 ## Release signing (macOS)
 
