@@ -6,7 +6,6 @@ import ServiceManagement
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let pollInterval: TimeInterval = 3
-    private static let agentOffKey = "BackgroundServiceTurnedOff"
 
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
@@ -31,7 +30,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         item.menu = menu
         updateIcon()
-        registerAgentIfWanted()
         poll()
         let t = Timer(timeInterval: Self.pollInterval, target: self,
                       selector: #selector(pollTimer(_:)), userInfo: nil, repeats: true)
@@ -196,15 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Background service (launchd agent) and login item
 
-    private func registerAgentIfWanted() {
-        guard agent.status == .notRegistered,
-              !UserDefaults.standard.bool(forKey: Self.agentOffKey) else { return }
-        do {
-            try agent.register()
-        } catch {
-            lastError = error.localizedDescription
-        }
-    }
+    // Off by default: the user turns the background service on in the menu
+    // (decision 2026-12-05). macOS keeps the registration across launches.
 
     private func agentStatusText() -> String {
         switch agent.status {
@@ -217,7 +208,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func turnAgentOn(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(false, forKey: Self.agentOffKey)
         do {
             try agent.register()
         } catch {
@@ -232,7 +222,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func turnAgentOff(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(true, forKey: Self.agentOffKey)
         do {
             try agent.unregister()
         } catch {

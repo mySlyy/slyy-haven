@@ -142,9 +142,9 @@ main thread. In development that is the daemon's own executable; in a signed rel
 labelled as its claim. Return does not allow; Esc denies. `HAVEN_BIN` points the tray at
 another `havend` for development; `HavenTray --self-test` runs the CLI plumbing headless (CI).
 
-**macOS (launchd).** On first start the tray registers the agent with
-`SMAppService.agent(plistName: "ai.slyy.havend.plist")` (macOS 13+); the user may have to allow
-it under System Settings → Login Items. The menu shows its state and turns it on or off;
+**macOS (launchd).** The background service is off by default: the user turns it on in the
+tray menu, which registers `SMAppService.agent(plistName: "ai.slyy.havend.plist")` (macOS 13+);
+macOS may ask to allow it under System Settings → Login Items. The menu shows its state and turns it off again;
 "Start at Login" uses `SMAppService.mainApp`. Quitting the tray leaves the daemon running.
 
 **Linux (systemd user service).** No tray yet; use the CLI. No socket activation: `havend`
