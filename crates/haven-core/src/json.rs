@@ -12,11 +12,60 @@ pub const MAX_DEPTH: usize = 64;
 /// so this also bounds parse time (CRIE E3: 200k keys took 71 s uncapped).
 pub const MAX_OBJECT_MEMBERS: usize = 1024;
 
+/// 2^53: below it an f64 holds every integer exactly.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+
+/// Value of validated JSON number text. Exact for up to 19 significant digits
+/// and a power of ten up to 22 (the usual case); otherwise within a few ulps.
+fn approx(t: &str) -> f64 {
+    let (neg, t) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t),
+    };
+    let (m, e) = t.split_once(['e', 'E']).unwrap_or((t, "0"));
+    let mut exp: i32 = e
+        .trim_start_matches('+')
+        .parse::<i32>()
+        .unwrap_or(if e.starts_with('-') { -9999 } else { 9999 });
+    let (mut mant, mut n) = (0u64, 0);
+    let mut frac = false;
+    for c in m.bytes() {
+        if c == b'.' {
+            frac = true;
+        } else if n < 19 {
+            if mant > 0 || c != b'0' {
+                n += 1;
+            }
+            mant = mant * 10 + u64::from(c - b'0');
+            if frac {
+                exp = exp.saturating_sub(1);
+            }
+        } else if !frac {
+            exp = exp.saturating_add(1);
+        }
+    }
+    let m = mant as f64;
+    let x = match exp {
+        0..=22 => m * 10f64.powi(exp),
+        -22..=-1 => m / 10f64.powi(-exp),
+        _ => m * 10f64.powi(exp.clamp(-400, 400)),
+    };
+    if neg {
+        -x
+    } else {
+        x
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
     Bool(bool),
+    /// An integer in the exact f64 range (|n| < 2^53). Built by code or parsed.
     Num(f64),
+    /// Any other number (fraction, exponent, beyond 2^53), kept as its source
+    /// text: exact round trip without float parsing or printing code (~35 KB).
+    Dec(Box<str>),
     Str(String),
     Arr(Vec<Value>),
     /// Object keys keep insertion order; duplicate keys are rejected.
@@ -55,6 +104,7 @@ impl Value {
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Num(n) => Some(*n),
+            Value::Dec(t) => Some(approx(t)),
             _ => None,
         }
     }
@@ -91,14 +141,14 @@ fn write_value(v: &Value, out: &mut String) {
         Value::Bool(true) => out.push_str("true"),
         Value::Bool(false) => out.push_str("false"),
         Value::Num(n) => {
-            if !n.is_finite() {
-                out.push_str("null");
-            } else if n.fract() == 0.0 && n.abs() < 9.007_199_254_740_992e15 {
+            // Code builds integers only; anything else has no exact text here.
+            if n.fract() == 0.0 && n.abs() < EXACT {
                 let _ = write!(out, "{}", *n as i64);
             } else {
-                let _ = write!(out, "{}", n);
+                out.push_str("null");
             }
         }
+        Value::Dec(t) => out.push_str(t),
         Value::Str(s) => write_str(s, out),
         Value::Arr(a) => {
             out.push('[');
@@ -287,13 +337,18 @@ impl<'a> Parser<'a> {
             }
             self.digits();
         }
-        self.src[start..self.i]
-            .parse::<f64>()
-            .map(Value::Num)
-            .map_err(|_| Error {
-                pos: start,
-                msg: "invalid number",
-            })
+        let t = &self.src[start..self.i];
+        // Plain integers of up to 16 digits below 2^53 are exact as f64.
+        let digits = t.strip_prefix('-').unwrap_or(t);
+        if digits.len() <= 16 && digits.bytes().all(|c| c.is_ascii_digit()) {
+            let n = digits
+                .bytes()
+                .fold(0u64, |a, c| a * 10 + u64::from(c - b'0')) as f64;
+            if n < EXACT {
+                return Ok(Value::Num(if t.starts_with('-') { -n } else { n }));
+            }
+        }
+        Ok(Value::Dec(t.into()))
     }
     fn digits(&mut self) {
         while self.b.get(self.i).is_some_and(|c| c.is_ascii_digit()) {
@@ -383,9 +438,36 @@ mod tests {
     fn roundtrip() {
         let src = r#"{"a":[1,2.5,-3e2,true,false,null],"b":"x\"y\n\u00e9\ud83d\ude00","c":{}}"#;
         let v = parse(src).unwrap();
-        assert_eq!(v.get("a").unwrap().as_arr().unwrap()[2], Value::Num(-300.0));
+        let a = v.get("a").unwrap().as_arr().unwrap();
+        assert_eq!(a[2].as_f64(), Some(-300.0));
+        assert_eq!(a[1].as_f64(), Some(2.5));
+        assert!(v.to_json().starts_with(r#"{"a":[1,2.5,-3e2,"#));
         assert_eq!(v.get("b").unwrap().as_str().unwrap(), "x\"y\né😀");
         assert_eq!(parse(&v.to_json()).unwrap(), v);
+    }
+
+    #[test]
+    fn numbers() {
+        for (t, want) in [
+            ("0", 0.0),
+            ("-7", -7.0),
+            ("9007199254740991", 9007199254740991.0),
+            ("0.1", 0.1),
+            ("-1.5e3", -1500.0),
+            ("1E-3", 0.001),
+            ("123.456", 123.456),
+            ("12345678901234567890", 12345678901234567890.0),
+            ("1e400", f64::INFINITY),
+        ] {
+            let v = parse(t).unwrap();
+            assert_eq!(v.as_f64(), Some(want), "{t}");
+            assert_eq!(v.to_json(), t, "{t} round trip");
+        }
+        assert_eq!(
+            parse("9007199254740993").unwrap(),
+            Value::Dec("9007199254740993".into())
+        );
+        assert_eq!(Value::Num(0.5).to_json(), "null");
     }
 
     #[test]
