@@ -142,11 +142,11 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 ## Open decisions for Haven
 
-The register is the hub's `docs/decisions_open.md`. Haven-relevant ones as of 2026-12-04: P3 (HavenKit on
+The register is the hub's `docs/decisions_open.md`. Haven-relevant ones as of 2026-12-05: P3 (HavenKit on
 mobile), P8 (usage metering), P10 (audit of grant decisions to the AUD VM), P11 / P12 / P23 (folder sync),
 P13 (Network.framework instead of SecureTransport), P15 (which app installs Haven first), P16 (third-party
-apps), P17 (Linux UI), P18 (Windows identity), P20 (version skew), P21 (filtering client data), P22 (tray
-scope). Self-update feed format is not in the register yet.
+apps), P17 (Linux UI), P18 (Windows identity), P20 (version skew), P21 (filtering client data). P22 (tray
+scope) closed by hub ADR 0009: no tray. Self-update feed format is not in the register yet.
 
 ## Decision log (Haven-local)
 
