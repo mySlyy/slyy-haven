@@ -143,7 +143,9 @@ TLS glue, identity, grants). `havend` is the whole install on macOS (no app bund
 
 ## Memory
 
-`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use: CI gates `HAVEND_MEM_IDLE_KB`, `HAVEND_MEM_IN_USE_KB` (after 5 app connections), `scripts/footprint_check.py`, on the signed binary.
+`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use. CI gates on the signed binary with `scripts/footprint_check.py`: idle `HAVEND_MEM_IDLE_KB` 2 MB, in use (after 5 app connections) `HAVEND_MEM_IN_USE_KB` 2.3 MB, because GitHub's macOS runner measures ~0.25–0.5 MB above a Mac (2026-12-05: Mac 1.46 MB idle / 1.65 MB in use; CI 1.7 / 2.18 MB).
+
+Where it goes: ~0.5 MB is loading Security + CoreFoundation alone (a sleeping Rust binary: 944 KB plain, 1440 KB with both linked); havend's own code adds little. After many connections memory levels off (~1.9 MB after 100 on a Mac): freed blocks kept in malloc's per-CPU caches, not a leak (live heap constant at ~80 KB). Not measured yet: paired with an active Slyyd link (TLS).
 
 The code-signature check of a connecting app runs in a child process (`havend verify-peer <audit token>`, `peer.rs` `isolated_identity`): one Developer ID check (Security framework, certificate chain) used to leave ~2 MB of dirty heap in the daemon for good (3.5–4.2 MB in use); now that memory leaves with the child. Cost: one short process per connecting app. Fails closed: spawn error, 5 s timeout or bad output = unverified (refused with a Team ID). The child's answer is hex-encoded, since the peer chooses its own identifier. The CLI checks only the daemon's uid (`identify_uid`), no child.
 

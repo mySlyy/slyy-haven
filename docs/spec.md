@@ -134,7 +134,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 | --- | --- |
 | Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `havend` alone (~0.45 MB) |
 | `havend` binary | CI gate 512 KB today (471,616 B on Linux x86-64 on 2026-12-04) |
-| Memory idle / in use / per stream | < 2 MB idle and in use (CI gates, decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
+| Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates 2 MB idle, 2.3 MB in use for the heavier runner; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
 | Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
 | Platforms | macOS 13+ (Apple silicon first), Linux x86-64/arm64, Windows 10+ later, mobile via HavenKit |
