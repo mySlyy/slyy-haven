@@ -15,25 +15,24 @@ const K256: [u32; 64] = [
 
 /// Message padding shared by SHA-1 and SHA-256 (64-byte blocks, big-endian length).
 fn blocks(data: &[u8], mut f: impl FnMut(&[u8])) {
-    let mut chunks = data.chunks_exact(64);
-    for b in &mut chunks {
+    let (full, rest) = data.as_chunks::<64>();
+    for b in full {
         f(b);
     }
-    let rest = chunks.remainder();
     let mut tail = [0u8; 128];
     tail[..rest.len()].copy_from_slice(rest);
     tail[rest.len()] = 0x80;
     let n = if rest.len() < 56 { 64 } else { 128 };
     tail[n - 8..n].copy_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for b in tail[..n].chunks_exact(64) {
+    for b in tail[..n].as_chunks::<64>().0 {
         f(b);
     }
 }
 
 fn words<const N: usize>(b: &[u8]) -> [u32; N] {
     let mut w = [0u32; N];
-    for (i, c) in b.chunks_exact(4).enumerate() {
-        w[i] = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+    for (i, c) in b.as_chunks::<4>().0.iter().enumerate() {
+        w[i] = u32::from_be_bytes(*c);
     }
     w
 }
