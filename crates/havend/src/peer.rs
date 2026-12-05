@@ -90,6 +90,203 @@ pub fn own_uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// Only the peer's uid (CLI checking that the daemon is this user's): no
+/// signature check, so no child process.
+#[cfg(target_os = "macos")]
+pub fn identify_uid(s: &UnixStream) -> std::io::Result<u32> {
+    let mut uid: libc::uid_t = 0;
+    let mut gid: libc::gid_t = 0;
+    if unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
+#[cfg(target_os = "linux")]
+pub fn identify_uid(s: &UnixStream) -> std::io::Result<u32> {
+    identify(s).map(|p| p.uid)
+}
+
+#[cfg(any(target_os = "macos", test))]
+type Identity = (Option<String>, Option<String>, bool);
+
+/// Signature check of a peer in a child process: `havend verify-peer <token hex>`.
+///
+/// After one Developer ID check (Security framework, certificate-chain
+/// evaluation) the daemon kept ~2 MB of dirty heap for good; in a child that
+/// memory leaves with the child, and havend stays under its 2 MB budget in
+/// use. Cost: one process (~10-30 ms) per connecting app.
+///
+/// Fails closed: spawn error, 5 s timeout or unexpected output = unverified,
+/// which a Team ID build refuses. The child is our own binary (path resolved
+/// at start); it inherits no descriptors but its stdout pipe
+/// (POSIX_SPAWN_CLOEXEC_DEFAULT) and no environment.
+#[cfg(target_os = "macos")]
+fn isolated_identity(token: &[u8; 32]) -> Option<Identity> {
+    use std::ffi::CString;
+    use std::time::{Duration, Instant};
+    let exe = CString::new(own_exe()?.as_os_str().as_encoded_bytes()).ok()?;
+    let arg = CString::new(hex(token)).ok()?;
+    let argv = [
+        exe.as_ptr() as *mut libc::c_char,
+        c"verify-peer".as_ptr() as *mut libc::c_char,
+        arg.as_ptr() as *mut libc::c_char,
+        std::ptr::null_mut(),
+    ];
+    let envp: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
+    let mut out = Vec::new();
+    unsafe {
+        let mut p = [0 as libc::c_int; 2];
+        if libc::pipe(p.as_mut_ptr()) != 0 {
+            return None;
+        }
+        let (r, w) = (p[0], p[1]);
+        let mut fa: libc::posix_spawn_file_actions_t = std::mem::zeroed();
+        let mut attr: libc::posix_spawnattr_t = std::mem::zeroed();
+        libc::posix_spawn_file_actions_init(&mut fa);
+        libc::posix_spawn_file_actions_adddup2(&mut fa, w, 1);
+        libc::posix_spawn_file_actions_addopen(
+            &mut fa,
+            2,
+            c"/dev/null".as_ptr(),
+            libc::O_WRONLY,
+            0,
+        );
+        libc::posix_spawnattr_init(&mut attr);
+        libc::posix_spawnattr_setflags(
+            &mut attr,
+            libc::POSIX_SPAWN_CLOEXEC_DEFAULT as libc::c_short,
+        );
+        let mut pid: libc::pid_t = 0;
+        let rc = libc::posix_spawn(
+            &mut pid,
+            exe.as_ptr(),
+            &fa,
+            &attr,
+            argv.as_ptr(),
+            envp.as_ptr(),
+        );
+        libc::posix_spawn_file_actions_destroy(&mut fa);
+        libc::posix_spawnattr_destroy(&mut attr);
+        libc::close(w);
+        if rc != 0 {
+            libc::close(r);
+            return None;
+        }
+        // Read until EOF, at most 4 KB, within 5 s.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut buf = [0u8; 512];
+        let mut timed_out = false;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                timed_out = true;
+                break;
+            }
+            let mut pfd = libc::pollfd {
+                fd: r,
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let n = libc::poll(&mut pfd, 1, left.as_millis().min(5000) as libc::c_int);
+            if n < 0 && *libc::__error() == libc::EINTR {
+                continue;
+            }
+            if n <= 0 {
+                timed_out = n == 0;
+                break;
+            }
+            let got = libc::read(r, buf.as_mut_ptr() as *mut libc::c_void, buf.len());
+            if got <= 0 || out.len() > 4096 {
+                break;
+            }
+            out.extend_from_slice(&buf[..got as usize]);
+        }
+        libc::close(r);
+        if timed_out {
+            libc::kill(pid, libc::SIGKILL);
+        }
+        let mut status = 0;
+        while libc::waitpid(pid, &mut status, 0) < 0 && *libc::__error() == libc::EINTR {}
+        if timed_out || !(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0) {
+            return None;
+        }
+    }
+    parse_identity(std::str::from_utf8(&out).ok()?)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn hex(b: &[u8]) -> String {
+    // By hand: format!("{:02x}") and from_str_radix cost ~KBs of the size budget.
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(b.len() * 2);
+    for &x in b {
+        s.push(D[(x >> 4) as usize] as char);
+        s.push(D[(x & 15) as usize] as char);
+    }
+    s
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let nib = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let b = s.as_bytes();
+    if !b.len().is_multiple_of(2) {
+        return None;
+    }
+    b.chunks(2)
+        .map(|p| Some(nib(p[0])? << 4 | nib(p[1])?))
+        .collect()
+}
+
+#[cfg(any(target_os = "macos", test))]
+/// Child output: `ok <0|1> <team hex or -> <identifier hex or ->`. Hex because
+/// the identifier is chosen by the peer and must not be able to add fields.
+fn format_identity(id: &Identity) -> String {
+    let f = |v: &Option<String>| v.as_deref().map_or("-".to_string(), |s| hex(s.as_bytes()));
+    let v = if id.2 { "1" } else { "0" };
+    ["ok ", v, " ", &f(&id.0), " ", &f(&id.1), "\n"].concat()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_identity(line: &str) -> Option<Identity> {
+    let mut it = line.trim_end_matches('\n').split(' ');
+    let (ok, v, t, b) = (it.next()?, it.next()?, it.next()?, it.next()?);
+    if ok != "ok" || it.next().is_some() {
+        return None;
+    }
+    let f = |s: &str| -> Option<Option<String>> {
+        if s == "-" {
+            Some(None)
+        } else {
+            String::from_utf8(unhex(s)?).ok().map(Some)
+        }
+    };
+    let verified = match v {
+        "1" => true,
+        "0" => false,
+        _ => return None,
+    };
+    Some((f(t)?, f(b)?, verified))
+}
+
+/// `havend verify-peer <token hex>`: the child side of isolated_identity.
+/// Prints the identity of the process behind the audit token; exit 1 when
+/// it cannot be read (gone, unsigned beyond repair).
+#[cfg(target_os = "macos")]
+pub fn verify_peer_cmd(token_hex: &str) -> Result<(), String> {
+    let t: [u8; 32] = unhex(token_hex)
+        .and_then(|v| v.try_into().ok())
+        .ok_or("token must be 64 hex characters")?;
+    let id = mac::signing_identity(&t).ok_or("no code signature for that token")?;
+    print!("{}", format_identity(&id));
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 pub fn identify(s: &UnixStream) -> std::io::Result<Peer> {
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -140,7 +337,7 @@ pub fn identify(s: &UnixStream) -> std::io::Result<Peer> {
     };
     let pid = (rc == 0).then_some(pid);
     let exe = pid.and_then(mac::exe_path);
-    let sig = mac::audit_token(fd).and_then(|t| mac::signing_identity(&t));
+    let sig = mac::audit_token(fd).and_then(|t| isolated_identity(&t));
     let (team, bundle, signature_verified) = match sig {
         Some((t, b, ok)) => (t, b, ok),
         None => (None, None, false),
@@ -349,6 +546,30 @@ mod tests {
             p.app_key(),
             "exe:/Applications/Slyy Mailr.app/Contents/MacOS/Slyy Mailr"
         );
+    }
+
+    #[test]
+    fn identity_wire_format_round_trips_and_resists_injection() {
+        let id = (
+            Some("W5FXZ96W6V".to_string()),
+            Some("ai.slyy.mailr".to_string()),
+            true,
+        );
+        assert_eq!(parse_identity(&format_identity(&id)), Some(id));
+        let none = (None, Some("a b 1 x".to_string()), false);
+        assert_eq!(parse_identity(&format_identity(&none)), Some(none));
+        // Anything off-format is rejected (fails closed).
+        for bad in [
+            "",
+            "ok 1",
+            "ok 2 - -",
+            "ok 1 - - extra",
+            "err 1 - -",
+            "ok 1 zz -",
+        ] {
+            assert_eq!(parse_identity(bad), None, "{bad}");
+        }
+        assert_eq!(unhex(&hex(&[0, 255, 16])), Some(vec![0, 255, 16]));
     }
 
     #[test]

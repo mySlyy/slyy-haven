@@ -134,7 +134,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 | --- | --- |
 | Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `havend` alone (~0.45 MB) |
 | `havend` binary | CI gate 512 KB today (471,616 B on Linux x86-64 on 2026-12-04) |
-| Memory idle / per stream | < 2 MB idle (CI gate, decision 2026-12-05) / ≤ 1 MB; in use ~3.8 MB on CI after the first signature check (open) |
+| Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates 2 MB idle, 2.3 MB in use for the heavier runner; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
 | Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
 | Platforms | macOS 13+ (Apple silicon first), Linux x86-64/arm64, Windows 10+ later, mobile via HavenKit |
@@ -162,4 +162,4 @@ scope). Self-update feed format is not in the register yet.
 | 2026-12-03 | Hub ADR 0008: app assistants run on Pi-Host; haven.v1.1 `assist/*`, `app_tools/call` |
 | 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions |
 | 2026-12-05 | Tray app removed (saves ~8.6 MB RAM, ~185 KB disk); macOS ships `havend` alone, signed + notarized, self-installing launch agent; consent via CLI. Supersedes 2026-11-28 "tray app" |
-| 2026-12-05 | `havend` idle memory < 2 MB (CI gate) |
+| 2026-12-05 | `havend` memory < 2 MB idle and in use (CI gates); peer signature check runs in a short-lived child process |

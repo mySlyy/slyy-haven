@@ -13,8 +13,11 @@ env:
   # Current gate for the daemon binary (bytes). Tightened per phase; see README.
   HAVEND_LIMIT_LINUX: "524288"   # 512 KB
   HAVEND_LIMIT_MACOS: "524288"   # 512 KB
-  # Runtime memory of havend, idle (phys_footprint, KB).
+  # Runtime memory of havend (phys_footprint, KB): idle, and after 5 app connections.
   HAVEND_MEM_IDLE_KB: "2048"     # 2 MB
+  # Target is < 2 MB in use on a Mac (1.65 MB measured); GitHub's macOS runner sits
+  # ~0.25-0.5 MB higher across the board, so CI gates in use at 2.3 MB (decision 2026-12-05).
+  HAVEND_MEM_IN_USE_KB: "2355"   # 2.3 MB
 
 jobs:
   linux:
@@ -159,7 +162,7 @@ jobs:
           if [ -n "$HAVEN_TEAM_ID" ] && [ "$HAS_SIGNING" != "true" ]; then
             echo "::notice::Team ID set but no signing secrets: unsigned build would refuse its CLI; skipped"; exit 0
           fi
-          scripts/footprint_check.py "$BIN" --idle-max "$HAVEND_MEM_IDLE_KB"
+          scripts/footprint_check.py "$BIN" --idle-max "$HAVEND_MEM_IDLE_KB" --in-use-max "$HAVEND_MEM_IN_USE_KB"
 
       - name: Remove signing keychain
         if: ${{ always() && env.HAS_SIGNING == 'true' }}

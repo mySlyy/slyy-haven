@@ -4,13 +4,12 @@
 Measures phys_footprint (what Activity Monitor shows as "Memory") with
 `footprint -p`:
   1. idle: daemon started, nothing connected            -> gated (--idle-max)
-  2. after one client: `havend status` connected once     -> report only
+  2. in use: after 5 CLI connections (each a signature check) -> gated (--in-use-max)
 
-(2) shows the one-time cost of the code-signature check on the first peer
-(Security framework); with a Developer ID build it is ~2 MB. Gate it once that
-check runs out of process (open decision, see README "Memory").
+The signature check runs in a child process (`havend verify-peer`), so (2)
+must stay near (1); before, one Developer ID check left ~2 MB in the daemon.
 
-Usage: scripts/footprint_check.py <havend> --idle-max KB
+Usage: scripts/footprint_check.py <havend> --idle-max KB --in-use-max KB
 Lines go to stdout and, in CI, the job summary ($GITHUB_STEP_SUMMARY).
 Stdlib only. Temp socket and state dir; never touches the user's Haven.
 """
@@ -46,6 +45,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("havend", help="path to the havend binary")
     ap.add_argument("--idle-max", type=int, required=True, help="idle limit, KB")
+    ap.add_argument("--in-use-max", type=int, required=True, help="limit after 5 connections, KB")
     a = ap.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="haven-footprint-")
@@ -60,20 +60,25 @@ def main() -> int:
             raise SystemExit("footprint: havend did not start")
         time.sleep(2)
         idle = footprint_kb(daemon.pid)
-        st = subprocess.run([a.havend, "status"], env=env, capture_output=True, text=True)
-        if st.returncode != 0:
-            # The daemon refused its own CLI: signature/Team ID mismatch.
-            raise SystemExit(f"footprint: havend status failed: {st.stderr.strip()}")
+        # The CLI must be admitted and be Haven: with a Team ID that needs the
+        # isolated signature check (child `havend verify-peer`) to report a
+        # verified `ai.slyy.havend`. Haven's grants/list view has "pending".
+        gl = subprocess.run([a.havend, "grants", "list"], env=env, capture_output=True, text=True)
+        if gl.returncode != 0 or '"pending"' not in gl.stdout:
+            raise SystemExit(f"footprint: havend grants list not as Haven: {gl.stdout.strip()} {gl.stderr.strip()}")
+        for _ in range(4):
+            subprocess.run([a.havend, "status"], env=env, capture_output=True)
         time.sleep(1)
         one = footprint_kb(daemon.pid)
     finally:
         daemon.kill()
         daemon.wait()
 
-    ok = idle <= a.idle_max
-    report(f"footprint: havend idle {idle} KB (limit {a.idle_max} KB){'' if ok else ' OVER'}")
-    report(f"footprint: havend after one client {one} KB (report only)")
-    return 0 if ok else 1
+    ok_idle = idle <= a.idle_max
+    ok_use = one <= a.in_use_max
+    report(f"footprint: havend idle {idle} KB (limit {a.idle_max} KB){'' if ok_idle else ' OVER'}")
+    report(f"footprint: havend in use (5 connections) {one} KB (limit {a.in_use_max} KB){'' if ok_use else ' OVER'}")
+    return 0 if ok_idle and ok_use else 1
 
 
 if __name__ == "__main__":
