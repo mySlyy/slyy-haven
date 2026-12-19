@@ -5,7 +5,7 @@ members = ["crates/haven-core", "crates/havend"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
+license = "MIT"
 publish = false
 
 # Size is a requirement: <= 1 MB installed per arch (soft cap; CI fails above 1.1 MB).
