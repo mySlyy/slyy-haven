@@ -536,6 +536,7 @@ fn initialize(
     // The self-declared name is display-only (consent sheet); identity is the peer.
     s.name = Some(display_name(p.app.as_ref().and_then(|a| a.name.as_deref())));
     s.app_tools = p.capabilities.and_then(|c| c.app_tools) == Some(true);
+    link.add_peer(&s.w);
     let mut capabilities = vec!["grants", "models", "chat", "link"];
     // Only what the paired Slyyd serves now, so an app can hide the rest.
     if link.serves_runs() {

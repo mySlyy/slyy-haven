@@ -21,7 +21,7 @@ only secret is its own device credential".
 
 | Done | Not yet |
 | --- | --- |
-| JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | `link/changed` notification, `assist/confirm` (haven.v1.1 writes), agent pass-through (phase 4) |
+| JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | `assist/confirm` (haven.v1.1 writes), agent pass-through (phase 4) |
 | RACP link to Slyyd (phase 3, see below): pairing, keystore, SPKI pins, `chat/stream` → `completion/stream` | Consent UI: CLI only since the tray was removed (2026-12-05) |
 | Socket server, thread per connection, socket mode 0600, same-uid check | Usage view, self-update |
 | App identity: audit token → code signature vs Slyy Team ID | |
@@ -75,7 +75,9 @@ Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRAN
   in the `Authorization` header only, subprotocol `pi-racp.v1.jsonrpc`, masked frames, 4 MiB
   message cap). Apps never touch it: requests are queued and the thread is woken through a pipe;
   no lock is held during socket I/O. `connection/initialize` + `notifications/initialized` after
-  connect, `connection/ping` every 25 s (WebSocket pings answered), reconnect with backoff 1 s → 60 s.
+  connect, `connection/ping` every 25 s (WebSocket pings answered), reconnect with backoff 1 s → 30 s, half of each wait random.
+  An app that asks for something while the link is down shortens the wait to a second. Every
+  initialized app gets `link/changed` when `link/status` would answer something new.
   Close 4401 or HTTP 401 on the upgrade (token revoked) → state `revoked`, no retries until paired
   again. In-flight calls fail with `SLYYD_UNAVAILABLE` on disconnect; open streams end with a
   `chat/delta` `finish:"error"`.

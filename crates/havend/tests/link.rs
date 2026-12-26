@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,10 @@ type Log = Arc<Mutex<Vec<String>>>;
 struct Mock {
     port: u16,
     log: Log,
+    /// Connections that are open, and when each one was tried.
+    live: Arc<Mutex<Vec<TcpStream>>>,
+    tried: Arc<Mutex<Vec<Instant>>>,
+    down: Arc<AtomicBool>,
 }
 
 impl Mock {
@@ -28,14 +33,43 @@ impl Mock {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let log: Log = Arc::default();
-        let log2 = log.clone();
+        let m = Mock {
+            port,
+            log,
+            live: Arc::default(),
+            tried: Arc::default(),
+            down: Arc::default(),
+        };
+        let (log, live, tried) = (m.log.clone(), m.live.clone(), m.tried.clone());
+        let down = m.down.clone();
         std::thread::spawn(move || {
             for s in l.incoming().flatten() {
-                let log = log2.clone();
+                tried.lock().unwrap().push(Instant::now());
+                if down.load(Ordering::SeqCst) {
+                    continue; // closed at once
+                }
+                live.lock().unwrap().push(s.try_clone().unwrap());
+                let log = log.clone();
                 std::thread::spawn(move || serve(s, log));
             }
         });
-        Mock { port, log }
+        m
+    }
+
+    /// Slyyd goes away: open connections end, new ones are closed at once.
+    fn stop(&self) {
+        self.down.store(true, Ordering::SeqCst);
+        for s in self.live.lock().unwrap().drain(..) {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn back(&self) {
+        self.down.store(false, Ordering::SeqCst);
+    }
+
+    fn tries(&self) -> usize {
+        self.tried.lock().unwrap().len()
     }
 
     fn url(&self) -> String {
@@ -471,7 +505,16 @@ struct App {
 }
 
 impl App {
+    /// The next line that is not `link/changed`: those come at any time.
     fn line(&mut self) -> String {
+        loop {
+            let l = self.any_line();
+            if !l.contains(r#""method":"link/changed""#) {
+                return l;
+            }
+        }
+    }
+    fn any_line(&mut self) -> String {
         let mut buf = Vec::new();
         rpc::read_message(&mut self.r, &mut buf)
             .unwrap()
@@ -899,4 +942,108 @@ fn a_run_ends_with_an_error_when_the_link_is_lost() {
         r.contains("-32007") && r.contains(r#""configured":false"#),
         "{r}"
     );
+}
+
+#[test]
+fn apps_are_told_when_the_link_changes() {
+    let m = Mock::start();
+    let d = Daemon::start("changed");
+    let (mut a, mut b) = (d.app(), d.app());
+    assert!(
+        a.call("link/status", "{}").contains("unpaired") && a.id == 2,
+        "nothing changed yet"
+    );
+    d.pair(&m);
+    let until = |app: &mut App, state: &str| {
+        let mut seen = Vec::new();
+        loop {
+            let l = app.any_line();
+            assert!(l.contains(r#""method":"link/changed""#), "{l}");
+            assert!(!l.contains(DEVICE) && !l.contains(PAIRING), "{l}");
+            seen.push(l.clone());
+            if l.contains(&format!(r#""state":"{state}""#)) {
+                return seen;
+            }
+        }
+    };
+    for app in [&mut a, &mut b] {
+        let seen = until(app, "connected");
+        assert!(seen.len() <= 2, "one line for each change: {seen:?}");
+        assert!(
+            seen.last().unwrap().contains(r#""racp":"racp.v"#),
+            "{seen:?}"
+        );
+    }
+    // Several failed attempts are one change.
+    m.stop();
+    let t = Instant::now();
+    while m.tries() < 4 {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    m.back();
+    assert_eq!(until(&mut a, "connected").len(), 2, "connecting, connected");
+    assert!(d.cli(&["unpair"]).0);
+    until(&mut a, "unpaired");
+    // An app that comes later starts from link/status, not from old news.
+    let mut c = d.app();
+    assert!(c.call("link/status", "{}").contains("unpaired"));
+}
+
+/// A lost link comes back quickly, and an app that wants something does not
+/// sit out a long wait.
+#[test]
+fn reconnecting_is_quick_after_a_good_link_and_when_an_app_asks() {
+    let m = Mock::start();
+    let d = Daemon::start("again");
+    d.pair(&m);
+    let mut a = d.granted_app();
+    std::thread::sleep(Duration::from_millis(1100));
+    m.stop();
+    let lost = Instant::now();
+    m.back();
+    d.wait_state("connected");
+    assert!(
+        lost.elapsed() < Duration::from_millis(1500),
+        "{:?}",
+        lost.elapsed()
+    );
+
+    // Up for longer than the wait to come (2 s), so the waits start over.
+    // Four attempts: the next wait is 4 to 8 s.
+    std::thread::sleep(Duration::from_millis(2100));
+    let from = m.tries();
+    m.stop();
+    let t = Instant::now();
+    while m.tries() < from + 4 {
+        assert!(t.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let gaps: Vec<_> = {
+        let t = m.tried.lock().unwrap();
+        t[from..].windows(2).map(|w| w[1] - w[0]).collect()
+    };
+    assert!(gaps[2] > gaps[0], "waits grow: {gaps:?}");
+    m.back();
+    let asked = Instant::now();
+    let r = a.chat("hello");
+    assert!(r.contains("-32007"), "still says so at once: {r}");
+    d.wait_state("connected");
+    assert!(
+        asked.elapsed() < Duration::from_millis(2500),
+        "{:?}",
+        asked.elapsed()
+    );
+
+    // An app that keeps asking does not make Haven hammer Slyyd.
+    std::thread::sleep(Duration::from_millis(1100));
+    m.stop();
+    let from = m.tries();
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(4) {
+        a.chat("hello");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    let n = m.tries() - from;
+    assert!((3..=6).contains(&n), "{n} attempts in 4 s");
 }

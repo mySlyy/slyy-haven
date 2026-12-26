@@ -2,8 +2,8 @@
 //!
 //! One I/O thread owns the WebSocket: it connects (TLS, SPKI pin check before
 //! any token is sent, upgrade with the `pdt1.` bearer), initializes, pings
-//! every 25 s, reconnects with capped backoff, and is the only thread that
-//! reads or writes the socket. App threads queue RACP messages and wake it
+//! every 25 s, reconnects with capped, jittered backoff, and is the only thread
+//! that reads or writes the socket. App threads queue RACP messages and wake it
 //! through a pipe; replies and `chat/delta` notifications go back to the app
 //! connection that started the stream, written after the link lock is
 //! released.
@@ -23,20 +23,46 @@ use haven_core::ws::{self, Msg};
 use std::io::{self, BufWriter, Read, Write};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 /// Bounds a single blocking read (a TLS record cut in half) and every
 /// synchronous call (`connection/initialize`, `connection/pair`).
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(25);
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+const MIN_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Largest RACP message Haven accepts from Slyyd.
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 /// Used until `connection/initialize` reports `limits.maxFrameBytes`.
 const DEFAULT_MAX_FRAME: usize = 1024 * 1024;
 
 pub(crate) type WeakWriter = Weak<Mutex<BufWriter<UnixStream>>>;
+
+/// Waits between attempts to connect: 1 s, doubled up to 30 s. Half of each
+/// wait is random, so that Havens which lost their Slyyd together (an edge
+/// router restart) do not come back together.
+struct Backoff(Duration);
+
+impl Default for Backoff {
+    fn default() -> Backoff {
+        Backoff(MIN_BACKOFF)
+    }
+}
+
+impl Backoff {
+    /// The wait after a link that was up for `up` (zero: it never was). One
+    /// that was up for longer than the wait to come starts over; one that
+    /// breaks sooner does not, or a failing Slyyd would get no rest.
+    fn after(&mut self, up: Duration, random: u32) -> Duration {
+        if up > self.0 {
+            self.0 = MIN_BACKOFF;
+        }
+        let half = self.0 / 2;
+        self.0 = (self.0 * 2).min(MAX_BACKOFF);
+        half + half.mul_f64(f64::from(random) / f64::from(u32::MAX))
+    }
+}
 
 /// Why a connection ended or could not start.
 pub enum Fail {
@@ -326,6 +352,10 @@ pub(crate) struct Inner {
     pub serves_runs: bool,
     /// Bumped by pair/unpair: the I/O thread reconnects.
     gen: u64,
+    /// An app asked for something while the link was down: try again soon.
+    pub wanted: bool,
+    /// When the link last came up; taken when it goes down.
+    up: Option<Instant>,
     pub queue: Vec<String>,
     pub next_id: u64,
     pending: Vec<(u64, Instant, Kind)>,
@@ -339,6 +369,9 @@ pub struct Link {
     pub(crate) inner: Mutex<Inner>,
     /// Self-pipe: [read, write]. A byte wakes the I/O thread.
     wake: [RawFd; 2],
+    /// Initialized apps, for `link/changed`, and the status they know.
+    peers: Mutex<Vec<WeakWriter>>,
+    told: Mutex<String>,
     /// Random per process; request ids and idempotency keys are salt + counter.
     pub salt: String,
 }
@@ -482,13 +515,15 @@ impl Link {
         }
         let mut salt = [0u8; 16];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut salt)?;
-        Ok(Arc::new(Link {
+        let link = Link {
             st,
             inner: Mutex::new(Inner {
                 state: LS::Unpaired,
                 racp: None,
                 max_frame: DEFAULT_MAX_FRAME,
                 gen: 0,
+                wanted: false,
+                up: None,
                 queue: Vec::new(),
                 next_id: 0,
                 pending: Vec::new(),
@@ -498,8 +533,14 @@ impl Link {
                 runs: Vec::new(),
             }),
             wake: fds,
+            peers: Mutex::default(),
+            told: Mutex::default(),
             salt: hex(&salt),
-        }))
+        };
+        // The state at the start is not a change.
+        let now = link.status().to_json().to_json();
+        *link.told.lock().unwrap() = now;
+        Ok(Arc::new(link))
     }
 
     pub fn spawn(self: &Arc<Self>) -> io::Result<()> {
@@ -562,7 +603,7 @@ impl Link {
     ) -> Result<(), RpcError> {
         let mut g = self.inner.lock().unwrap();
         if g.state != LS::Connected {
-            return Err(unavailable(format!("Slyyd link is {}", g.state.as_str())));
+            return Err(self.not_now(g));
         }
         let params = hl::completion_stream(p, class, app);
         g.next_stream += 1;
@@ -646,8 +687,51 @@ impl Link {
         self.wake();
     }
 
+    /// The link is down, which an app that needs it shortens.
+    pub(crate) fn not_now(&self, mut g: MutexGuard<'_, Inner>) -> RpcError {
+        g.wanted = true;
+        let state = g.state.as_str().to_string();
+        drop(g);
+        self.wake();
+        unavailable(format!("Slyyd link is {state}"))
+    }
+
     fn set_state(&self, s: LS) {
         self.inner.lock().unwrap().state = s;
+        self.announce();
+    }
+
+    /// An app initialized: from now on it gets `link/changed`.
+    pub fn add_peer(&self, w: &Writer) {
+        let w = Arc::downgrade(w);
+        let mut peers = self.peers.lock().unwrap();
+        peers.retain(|p| p.strong_count() > 0 && !p.ptr_eq(&w));
+        peers.push(w);
+    }
+
+    /// Send `link/changed` to every initialized app if `link/status` now
+    /// says something new. Only the I/O thread calls this.
+    fn announce(&self) {
+        let now = self.status().to_json();
+        let text = now.to_json();
+        {
+            let mut told = self.told.lock().unwrap();
+            if *told == text {
+                return;
+            }
+            *told = text;
+        }
+        let note = rpc::notification(proto::notification::LINK_CHANGED, now);
+        let peers = self.peers.lock().unwrap().clone();
+        for p in peers {
+            let sent = p
+                .upgrade()
+                .is_some_and(|w| rpc::write_message(&mut *w.lock().unwrap(), &note).is_ok());
+            // Closed, or does not read: it must not hold the link up again.
+            if !sent {
+                self.peers.lock().unwrap().retain(|q| !q.ptr_eq(&p));
+            }
+        }
     }
 
     /// Wait for a wake byte or the socket, at most `timeout`. True if the
@@ -675,8 +759,29 @@ impl Link {
         fds[1].revents != 0
     }
 
+    /// Wait before the next attempt. A new pairing ends the wait at once, an
+    /// app that needs the link does after a second.
+    fn pause(&self, gen: u64, wait: Duration) {
+        let start = Instant::now();
+        loop {
+            let limit = {
+                let g = self.inner.lock().unwrap();
+                match g.gen == gen {
+                    false => return,
+                    true if g.wanted => wait.min(MIN_BACKOFF),
+                    true => wait,
+                }
+            };
+            let left = limit.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return;
+            }
+            self.wait(None, Some(left));
+        }
+    }
+
     fn run(&self) {
-        let mut backoff = Duration::from_secs(1);
+        let mut backoff = Backoff::default();
         // The pairing generation at which a revoked token or pin mismatch
         // stopped retrying: only a new pairing starts again.
         let mut blocked = None;
@@ -693,8 +798,9 @@ impl Link {
                 continue;
             }
             self.set_state(LS::Connecting);
-            let t = Instant::now();
+            self.inner.lock().unwrap().wanted = false;
             let f = self.session(&p, gen);
+            let up = self.inner.lock().unwrap().up.take();
             eprintln!("havend: Slyyd link: {f}");
             match final_state(&f) {
                 Some(state) => {
@@ -703,12 +809,12 @@ impl Link {
                 }
                 None => {
                     self.fail_all(LS::Connecting);
-                    if t.elapsed() > MAX_BACKOFF {
-                        backoff = Duration::from_secs(1); // it was up for a while
-                    }
                     if !matches!(f, Fail::Changed) {
-                        self.wait(None, Some(backoff));
-                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        let mut r = [0; 4];
+                        let _ = std::fs::File::open("/dev/urandom")
+                            .and_then(|mut f| f.read_exact(&mut r));
+                        let up = up.map_or(Duration::ZERO, |t| t.elapsed());
+                        self.pause(gen, backoff.after(up, u32::from_ne_bytes(r)));
                     }
                 }
             }
@@ -765,6 +871,7 @@ impl Link {
             }
         }
         deliver(out);
+        self.announce();
     }
 
     fn session(&self, p: &Paired, gen: u64) -> Fail {
@@ -792,6 +899,7 @@ impl Link {
                 return Fail::Changed;
             }
             g.state = LS::Connected;
+            g.up = Some(Instant::now());
             g.serves_runs = assist::served(&init);
             g.racp = init
                 .get("protocolVersion")
@@ -803,6 +911,7 @@ impl Link {
                 .and_then(Value::as_f64)
                 .map_or(DEFAULT_MAX_FRAME, |n| n as usize);
         }
+        self.announce();
         eprintln!("havend: connected to Slyyd at {}", ep.url.host_header());
         let fd = ws.conn.socket().as_raw_fd();
         let mut next_ping = Instant::now() + PING_EVERY;
@@ -962,6 +1071,7 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::State;
 
     #[test]
     fn revoked_and_pin_mismatch_stop_retrying() {
@@ -971,5 +1081,57 @@ mod tests {
         assert_eq!(final_state(&Fail::Closed(Some(1001))), None);
         assert_eq!(final_state(&Fail::Refused(503)), None);
         assert_eq!(final_state(&Fail::Io("reset".into())), None);
+    }
+
+    #[test]
+    fn waits_double_up_to_a_limit_and_half_of_each_is_random() {
+        let s = Duration::from_secs;
+        let none = Duration::ZERO;
+        let (mut low, mut high) = (Backoff::default(), Backoff::default());
+        for full in [1, 2, 4, 8, 16, 30, 30] {
+            assert_eq!(low.after(none, 0), s(full) / 2);
+            let most = high.after(none, u32::MAX);
+            assert!(most <= s(full) && most > s(full) - Duration::from_millis(1));
+        }
+        // Up for less than the last wait: a server that comes and goes.
+        assert_eq!(low.after(s(29), 0), s(15));
+        // Up for longer: start over.
+        assert_eq!(low.after(s(31), 0), s(1) / 2);
+        assert_eq!(low.after(none, 0), s(1));
+    }
+
+    #[test]
+    fn an_app_that_does_not_read_holds_the_link_up_once() {
+        let dir = std::env::temp_dir().join(format!("haven-link-deaf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let st = Arc::new(Mutex::new(State::load(dir.clone()).unwrap()));
+        let p = Paired {
+            url: "wss://dart.example.com/v1/racp/ws".into(),
+            spki: None,
+            spki_next: None,
+            device_id: "d1".into(),
+        };
+        st.lock().unwrap().set_paired(Some(p)).unwrap();
+        let link = Link::new(st).unwrap();
+        let (near, _far) = UnixStream::pair().unwrap();
+        let limit = Duration::from_millis(300);
+        near.set_write_timeout(Some(limit)).unwrap();
+        let w: Writer = Arc::new(Mutex::new(BufWriter::new(near)));
+        link.add_peer(&w);
+        link.add_peer(&w);
+        assert_eq!(link.peers.lock().unwrap().len(), 1, "told once");
+        let mut slow = 0;
+        for i in 0..5000 {
+            let t = Instant::now();
+            link.set_state(if i % 2 == 0 {
+                LS::Connecting
+            } else {
+                LS::Connected
+            });
+            slow += u32::from(t.elapsed() > limit / 2);
+        }
+        assert_eq!(slow, 1);
+        assert!(link.peers.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

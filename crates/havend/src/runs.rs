@@ -7,9 +7,7 @@
 //! Slyyd: the grant (server.rs), whose run it is, and that an app is only
 //! asked for tools it listed in that run.
 
-use crate::link::{
-    answer_error, deliver, unavailable, Inner, Kind, Link, Out, WeakWriter, CALL_TIMEOUT,
-};
+use crate::link::{answer_error, deliver, Inner, Kind, Link, Out, WeakWriter, CALL_TIMEOUT};
 use crate::state::Writer;
 use haven_core::assist::{self, Progress};
 use haven_core::json::Value;
@@ -337,7 +335,7 @@ impl Link {
     ) -> Result<(), RpcError> {
         let mut g = self.inner.lock().unwrap();
         if g.state != LS::Connected {
-            return Err(unavailable(format!("Slyyd link is {}", g.state.as_str())));
+            return Err(self.not_now(g));
         }
         if !g.serves_runs {
             return Err(RpcError::new(
