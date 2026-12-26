@@ -853,6 +853,68 @@ fn an_app_run_goes_to_slyyd_and_comes_back() {
     assert!(bad.contains("-32602"), "{bad}");
 }
 
+/// Spec 002, rule 10 and P10's local half: who was let in, what was offered
+/// and what was relayed or refused, never what was said.
+#[test]
+fn pairing_consent_and_relayed_tools_are_audited_without_content() {
+    let m = Mock::start();
+    let d = Daemon::start("audit");
+    d.pair(&m);
+    let mut a = d.assistant();
+    let run = a.started("search");
+    a.answer(
+        &run,
+        r#"{"content":[{"type":"text","text":"a private hit"}]}"#,
+    );
+    while !a.line().contains(r#""kind":"done""#) {}
+    a.started("sneak");
+    while !a.line().contains(r#""kind":"done""#) {}
+    let grants = std::fs::read_to_string(d.data.join("grants.json")).unwrap();
+    let app = grants.split('"').find(|s| s.starts_with("exe:")).unwrap();
+    let key = json::parse(&format!(r#""{app}""#)).unwrap();
+    assert!(d.cli(&["grants", "revoke", key.as_str().unwrap()]).0);
+    assert!(d.cli(&["unpair"]).0);
+
+    let audit = std::fs::read_to_string(d.data.join("audit.jsonl")).unwrap();
+    let mut events = audit.lines().map(|l| json::parse(l).unwrap());
+    let app = format!(r#""app":"{app}""#);
+    for want in [
+        &[r#""event":"device.paired""#, r#""device":"#, r#""pinned":"#][..],
+        &[r#""event":"grant.allowed""#, &app, r#""agent":true"#],
+        &[
+            r#""event":"tools.advertised""#,
+            &app,
+            r#""agent":"mailr""#,
+            r#""tools":["mailr__search_mail"]"#,
+        ],
+        &[
+            r#""event":"tool.relayed""#,
+            &app,
+            r#""agent":"mailr""#,
+            r#""session":"ses-"#,
+            r#""tool":"mailr__search_mail""#,
+        ],
+        &[r#""event":"tools.advertised""#],
+        &[
+            r#""event":"tool.refused""#,
+            &app,
+            r#""agent":"mailr""#,
+            r#""tool":"mailr__delete_mail""#,
+        ],
+        &[r#""event":"grant.revoked""#, &app],
+        &[r#""event":"device.unpaired""#],
+    ] {
+        let e = events.next().unwrap_or(json::Value::Null);
+        assert!(e.get("at").is_some(), "{want:?} missing in {audit}");
+        let e = e.to_json();
+        assert!(want.iter().all(|w| e.contains(w)), "{want:?} is {e}");
+    }
+    assert!(events.next().is_none(), "{audit}");
+    for secret in ["Nordwerk", "a private hit", "Hello", DEVICE] {
+        assert!(!audit.contains(secret), "{secret} in {audit}");
+    }
+}
+
 #[test]
 fn a_run_ends_when_the_user_or_the_app_stops_it() {
     let m = Mock::start();

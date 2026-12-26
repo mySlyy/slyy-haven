@@ -7,6 +7,7 @@
 //! Slyyd: the grant (server.rs), whose run it is, and that an app is only
 //! asked for tools it listed in that run.
 
+use crate::audit::{self, Audit};
 use crate::link::{answer_error, deliver, Inner, Kind, Link, Out, WeakWriter, CALL_TIMEOUT};
 use crate::state::Writer;
 use haven_core::assist::{self, Progress};
@@ -37,6 +38,7 @@ pub struct Run {
     conn: u64,
     w: WeakWriter,
     app: String,
+    agent: String,
     /// The `assist/run` request, until it is answered.
     id: Option<Value>,
     /// What the run was asked, until it is sent.
@@ -65,6 +67,19 @@ impl Run {
             };
             out.push((w, msg));
         }
+    }
+
+    /// One line about a tool of this run. Slyyd's own audit names the same
+    /// session.
+    fn audit(&self, audit: &Audit, event: &str, more: (&str, Value)) {
+        let session = self.session.as_deref().map_or(Value::Null, audit::name);
+        let who = [
+            ("app", audit::name(&self.app)),
+            ("agent", audit::name(&self.agent)),
+            ("session", session),
+            more,
+        ];
+        audit.write(event, who);
     }
 
     /// The app hears nothing after this.
@@ -137,6 +152,19 @@ impl Inner {
                 self.cancel_run(salt, &id, None);
             }
             return;
+        }
+        if let Step::Tools = step {
+            match &res {
+                Ok(_) => {
+                    let tools = run.tools.iter().map(|t| audit::name(t)).collect();
+                    let tools = ("tools", Value::Arr(tools));
+                    run.audit(&self.audit, "tools.advertised", tools);
+                }
+                Err(e) => {
+                    let code = ("code", audit::name(&e.code));
+                    run.audit(&self.audit, "tools.refused", code);
+                }
+            }
         }
         let next = match (step, res) {
             (_, Err(e)) => Err(answer_error(assist::run_error(&e))),
@@ -241,13 +269,19 @@ impl Inner {
     pub fn tool_execute(&mut self, id: Value, p: &Value, out: &mut Out) {
         let get = |k: &str| p.get(k).and_then(Value::as_str);
         let name = get("toolName").unwrap_or_default();
-        let to = self.run_of(get("sessionId")).and_then(|i| {
+        let of = self.run_of(get("sessionId"));
+        let to = of.and_then(|i| {
             let r = &self.runs[i];
             let run_id = r.run_id.as_deref().or(get("turnId"))?.to_string();
             let ask = !r.stopped && !r.progress.over && r.tools.iter().any(|t| t == name);
             Some((i, run_id, r.w.upgrade().filter(|_| ask)?))
         });
+        let tool = ("tool", audit::name(name));
         let Some((i, run_id, w)) = to else {
+            match of {
+                Some(i) => self.runs[i].audit(&self.audit, "tool.refused", tool),
+                None => self.audit.write("tool.refused", [tool]),
+            }
             let failed = assist::tool_text("TOOL_FAILED: the app does not offer this tool", true);
             self.queue.push(rpc::result(id, failed));
             return;
@@ -267,6 +301,7 @@ impl Inner {
             params,
         );
         out.push((w, msg));
+        self.runs[i].audit(&self.audit, "tool.relayed", tool);
         self.runs[i].calls.push((ask, id));
     }
 
@@ -368,6 +403,7 @@ impl Link {
             conn,
             w,
             app: app.to_string(),
+            agent: ask.agent.clone(),
             id: Some(id),
             ask: Some(ask),
             tools,

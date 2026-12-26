@@ -113,6 +113,8 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14).
 - State: `~/Library/Application Support/Slyy Haven`: `grants.json`,
   `config.json`; 0700 / 0600, atomic writes; no secrets. The device token is in the Keychain only.
+- `audit.jsonl` in the same folder (0600): one line per pairing, consent decision and relayed or refused app
+  tool, with app and agent, never content (hub spec 002, rule 10). It stays on this computer until P10 is decided.
 - Not installed: apps hide AI features. Too old / too new: `PROTOCOL_MISMATCH`; apps never downgrade Haven.
 - Self-update from a signed feed: not built; feed format and signing key not decided.
 

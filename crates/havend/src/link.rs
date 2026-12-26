@@ -8,6 +8,7 @@
 //! connection that started the stream, written after the link lock is
 //! released.
 
+use crate::audit::Audit;
 use crate::keystore;
 use crate::net::{self, Conn};
 use crate::runs::{Run, Step};
@@ -362,6 +363,7 @@ pub(crate) struct Inner {
     streams: Vec<Stream>,
     next_stream: u64,
     pub runs: Vec<Run>,
+    pub audit: Arc<Audit>,
 }
 
 pub struct Link {
@@ -515,6 +517,7 @@ impl Link {
         }
         let mut salt = [0u8; 16];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut salt)?;
+        let audit = st.lock().unwrap().audit.clone();
         let link = Link {
             st,
             inner: Mutex::new(Inner {
@@ -531,6 +534,7 @@ impl Link {
                 next_stream: 0,
                 serves_runs: false,
                 runs: Vec::new(),
+                audit,
             }),
             wake: fds,
             peers: Mutex::default(),
