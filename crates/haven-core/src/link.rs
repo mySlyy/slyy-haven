@@ -297,6 +297,8 @@ pub fn haven_error(e: &racp::RemoteError) -> proto::Error {
         | r::CAPABILITY_UNAVAILABLE
         | r::PROTOCOL_MISMATCH
         | r::AGENT_UNAVAILABLE => code::SLYYD_UNAVAILABLE,
+        // slyyd U2. Not in RACP's list of codes yet; any string is valid there.
+        "BUDGET_EXCEEDED" => code::BUDGET_EXCEEDED,
         _ => code::PROVIDER_ERROR,
     };
     let hint = if e.retriable {
@@ -496,5 +498,10 @@ mod tests {
             &json::parse(r#"{"code":-32601,"message":"m","data":{"code":"METHOD_NOT_FOUND","message":"m","retriable":false,"traceId":"t"}}"#).unwrap(),
         );
         assert_eq!(haven_error(&e).code, code::SLYYD_UNAVAILABLE);
+        // Slyyd's spec (U2) names the code; the app says "AI budget reached".
+        let e = remote_error(
+            &json::parse(r#"{"code":-32000,"message":"m","data":{"code":"BUDGET_EXCEEDED","message":"m","retriable":false,"traceId":"t"}}"#).unwrap(),
+        );
+        assert_eq!(haven_error(&e).code, code::BUDGET_EXCEEDED);
     }
 }
