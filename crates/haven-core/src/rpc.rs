@@ -6,6 +6,8 @@ use std::io::{self, BufRead, Write};
 
 /// Protocol name and major version. Minor additions keep the major.
 pub const PROTOCOL: &str = "haven.v1";
+/// With `assist/*` (hub ADR 0008).
+pub const PROTOCOL_MINOR: &str = "haven.v1.1";
 /// Largest accepted message (requests carry chat history and attachments).
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 
@@ -172,6 +174,15 @@ pub fn write_message<W: Write>(w: &mut W, msg: &str) -> io::Result<()> {
     w.flush()
 }
 
+/// The highest version both sides speak, for a compatible request.
+pub fn agreed(requested: &str) -> &'static str {
+    let minor = requested.strip_prefix(PROTOCOL).unwrap_or_default();
+    match minor {
+        "" | ".0" => PROTOCOL,
+        _ => PROTOCOL_MINOR,
+    }
+}
+
 /// Check a client's requested protocol ("haven.v1" or "haven.v1.3") against ours.
 pub fn protocol_compatible(requested: &str) -> bool {
     requested == PROTOCOL
@@ -237,5 +248,9 @@ mod tests {
         assert!(!protocol_compatible("haven.v2"));
         assert!(!protocol_compatible("haven.v10"));
         assert!(!protocol_compatible("haven.v1."));
+        assert_eq!(agreed("haven.v1"), "haven.v1");
+        assert_eq!(agreed("haven.v1.0"), "haven.v1");
+        assert_eq!(agreed("haven.v1.1"), "haven.v1.1");
+        assert_eq!(agreed("haven.v1.7"), "haven.v1.1");
     }
 }

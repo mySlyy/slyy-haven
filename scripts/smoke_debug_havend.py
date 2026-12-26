@@ -4,7 +4,8 @@
 Runs the binary exactly as a consumer CI would: temp socket, temp state,
 fake keystore, this script as an unsigned third-party app. Checks the flows
 spec 003 asks consumers to test: S3, G1-G2 (approve via the CLI), chat/stream
--> SLYYD_UNAVAILABLE while unpaired, -32601 for unserved v1.1 methods.
+-> SLYYD_UNAVAILABLE while unpaired, assist/run behind the agent grant, -32601
+for the v1.1 method not served yet.
 
 Usage: scripts/smoke_debug_havend.py <path/to/havend>
 Stdlib only; exits non-zero on the first failed check.
@@ -100,10 +101,12 @@ def run(binary: str, env: dict) -> None:
         r,
     )
 
-    # v1.1 not served yet -> -32601; Haven-only -> FORBIDDEN.
-    for m in ("assist/run", "assist/cancel", "assist/confirm"):
-        r = call(m, {})
-        check(err(r) == -32601, f"{m} -32601 (v1.1 not served)", r)
+    # v1.1: runs need the agent grant; writes are not served yet -> -32601.
+    # Haven-only -> FORBIDDEN.
+    r = call("assist/run", {"agent": "mailr", "prompt": "Hi"})
+    check(err(r) == -32003, "assist/run GRANT_DENIED without the agent grant", r)
+    r = call("assist/confirm", {})
+    check(err(r) == -32601, "assist/confirm -32601 (not served yet)", r)
     r = call("grants/decide", {"request_id": "r1", "allow": True})
     check(err(r) == -32004, "grants/decide FORBIDDEN", r)
     s.close()

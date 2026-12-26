@@ -10,7 +10,9 @@
 
 use crate::keystore;
 use crate::net::{self, Conn};
+use crate::runs::{Run, Step};
 use crate::state::{Paired, Shared, Writer};
+use haven_core::assist;
 use haven_core::crypto::hex;
 use haven_core::json::{self, Value};
 use haven_core::link::{self as hl, Endpoint, PinCheck};
@@ -26,7 +28,7 @@ use std::time::{Duration, Instant};
 
 /// Bounds a single blocking read (a TLS record cut in half) and every
 /// synchronous call (`connection/initialize`, `connection/pair`).
-const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(25);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 /// Largest RACP message Haven accepts from Slyyd.
@@ -34,7 +36,7 @@ const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 /// Used until `connection/initialize` reports `limits.maxFrameBytes`.
 const DEFAULT_MAX_FRAME: usize = 1024 * 1024;
 
-type WeakWriter = Weak<Mutex<BufWriter<UnixStream>>>;
+pub(crate) type WeakWriter = Weak<Mutex<BufWriter<UnixStream>>>;
 
 /// Why a connection ended or could not start.
 pub enum Fail {
@@ -212,7 +214,7 @@ impl Ws {
     }
 }
 
-fn unavailable(msg: impl Into<String>) -> RpcError {
+pub(crate) fn unavailable(msg: impl Into<String>) -> RpcError {
     configured(RpcError::new(code::SLYYD_UNAVAILABLE, msg), true)
 }
 
@@ -226,7 +228,7 @@ pub fn configured(e: RpcError, configured: bool) -> RpcError {
     e.with_data(d.to_json())
 }
 
-fn rpc_error(e: proto::Error) -> RpcError {
+pub(crate) fn answer_error(e: proto::Error) -> RpcError {
     let r = RpcError::new(e.code, e.message);
     match e.data {
         Some(d) => r.with_data(d.to_json()),
@@ -290,11 +292,15 @@ fn final_state(f: &Fail) -> Option<LS> {
     }
 }
 
-enum Kind {
+pub(crate) enum Kind {
     /// `completion/stream` for the app stream `hid`, answering request `id`.
     Start(String, Value),
     /// `completion/cancel`; answer the app if it asked.
     Cancel(Option<(WeakWriter, Value)>),
+    /// A step of the app run with this key (runs.rs).
+    Run(u64, Step),
+    /// `turn/cancel`; answer the app if it asked.
+    CancelRun(Option<(WeakWriter, Value)>),
     Ping,
 }
 
@@ -309,29 +315,32 @@ struct Stream {
     cancel: bool,
 }
 
-struct Inner {
-    state: LS,
+pub(crate) struct Inner {
+    pub state: LS,
     racp: Option<String>,
-    max_frame: usize,
+    pub max_frame: usize,
+    /// This Slyyd serves sessions with relayed tools.
+    pub serves_runs: bool,
     /// Bumped by pair/unpair: the I/O thread reconnects.
     gen: u64,
-    queue: Vec<String>,
-    next_id: u64,
+    pub queue: Vec<String>,
+    pub next_id: u64,
     pending: Vec<(u64, Instant, Kind)>,
     streams: Vec<Stream>,
     next_stream: u64,
+    pub runs: Vec<Run>,
 }
 
 pub struct Link {
     st: Shared,
-    inner: Mutex<Inner>,
+    pub(crate) inner: Mutex<Inner>,
     /// Self-pipe: [read, write]. A byte wakes the I/O thread.
     wake: [RawFd; 2],
     /// Random per process; request ids and idempotency keys are salt + counter.
     pub salt: String,
 }
 
-type Out = Vec<(Writer, String)>;
+pub(crate) type Out = Vec<(Writer, String)>;
 
 fn deliver(out: Out) {
     for (w, msg) in out {
@@ -340,9 +349,25 @@ fn deliver(out: Out) {
     }
 }
 
+/// Answer `assist/cancel`. The run's end comes as its own event.
+fn cancelled(
+    reply: Option<(WeakWriter, Value)>,
+    res: Result<(), racp::RemoteError>,
+    out: &mut Out,
+) {
+    let Some((w, id)) = reply else { return };
+    if let Some(w) = w.upgrade() {
+        let msg = match res {
+            Ok(()) => rpc::result(id, Value::Obj(Vec::new())),
+            Err(e) => rpc::error(id, answer_error(assist::run_error(&e))),
+        };
+        out.push((w, msg));
+    }
+}
+
 impl Inner {
     /// Queue a request; `params.context` gets a key unique to this request.
-    fn enqueue(
+    pub fn enqueue(
         &mut self,
         salt: &str,
         method: &str,
@@ -415,7 +440,7 @@ impl Inner {
             }
             Err(e) => {
                 self.streams.remove(i);
-                rpc::error(id, rpc_error(hl::haven_error(&e)))
+                rpc::error(id, answer_error(hl::haven_error(&e)))
             }
         };
         if let Some(w) = w {
@@ -466,6 +491,8 @@ impl Link {
                 pending: Vec::new(),
                 streams: Vec::new(),
                 next_stream: 0,
+                serves_runs: false,
+                runs: Vec::new(),
             }),
             wake: fds,
             salt: hex(&salt),
@@ -480,7 +507,7 @@ impl Link {
             .map(|_| ())
     }
 
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         unsafe { libc::write(self.wake[1], [1u8].as_ptr().cast(), 1) };
     }
 
@@ -586,8 +613,9 @@ impl Link {
         None
     }
 
-    /// An app connection closed: cancel its open streams.
+    /// An app connection closed: cancel its open streams and runs.
     pub fn app_gone(&self, conn: u64) {
+        self.runs_gone(conn);
         let mut g = self.inner.lock().unwrap();
         let mut sids = Vec::new();
         g.streams.retain_mut(|s| {
@@ -702,7 +730,7 @@ impl Link {
                 match k {
                     Kind::Start(hid, id) => {
                         if let Some(w) = g.stream(&hid).and_then(|i| g.streams[i].w.upgrade()) {
-                            out.push((w, rpc::error(id, rpc_error(gone()))));
+                            out.push((w, rpc::error(id, answer_error(gone()))));
                         }
                     }
                     Kind::Cancel(Some((w, id))) => {
@@ -711,9 +739,15 @@ impl Link {
                             out.push((w, rpc::result(id, r)));
                         }
                     }
+                    Kind::CancelRun(Some((w, id))) => {
+                        if let Some(w) = w.upgrade() {
+                            out.push((w, rpc::result(id, Value::Obj(Vec::new()))));
+                        }
+                    }
                     _ => {}
                 }
             }
+            g.fail_runs(&gone, &mut out);
             for s in std::mem::take(&mut g.streams) {
                 if let (Some(_), Some(w)) = (s.racp, s.w.upgrade()) {
                     let d = proto::ChatDeltaParams {
@@ -755,6 +789,7 @@ impl Link {
                 return Fail::Changed;
             }
             g.state = LS::Connected;
+            g.serves_runs = assist::served(&init);
             g.racp = init
                 .get("protocolVersion")
                 .and_then(Value::as_str)
@@ -810,6 +845,8 @@ impl Link {
                     };
                     match k {
                         Kind::Start(hid, id) => g.started(&self.salt, &hid, id, Err(e), &mut out),
+                        Kind::Run(key, step) => g.run_step(&self.salt, key, step, Err(e), &mut out),
+                        Kind::CancelRun(reply) => cancelled(reply, Err(e), &mut out),
                         Kind::Cancel(Some((w, id))) => {
                             if let Some(w) = w.upgrade() {
                                 let r = Value::obj([("cancelled", Value::Bool(false))]);
@@ -850,6 +887,7 @@ impl Link {
     fn on_message(&self, text: &str) {
         let Ok(v) = json::parse(text) else { return };
         let mut out = Vec::new();
+        let null = Value::Null;
         {
             let mut g = self.inner.lock().unwrap();
             if let Some(m) = v.get("method").and_then(Value::as_str) {
@@ -869,13 +907,14 @@ impl Link {
                     if let Some(p) = v.get("params") {
                         g.delta(p, &mut out);
                     }
+                } else if m == racp::notification::SESSION_EVENT {
+                    g.run_event(v.get("params").unwrap_or(&null), &mut out);
                 }
             } else if let Some(id) = v.get("id").and_then(Value::as_f64) {
                 let Some(i) = g.pending.iter().position(|p| p.0 as f64 == id) else {
                     return;
                 };
                 let (_, _, k) = g.pending.remove(i);
-                let null = Value::Null;
                 let res = match v.get("error") {
                     Some(e) => Err(hl::remote_error(e)),
                     None => Ok(v.get("result").unwrap_or(&null)),
@@ -893,12 +932,14 @@ impl Link {
                                         Value::obj([("cancelled", Value::Bool(b == Some(true)))]),
                                     )
                                 }
-                                Err(e) => rpc::error(id, rpc_error(hl::haven_error(&e))),
+                                Err(e) => rpc::error(id, answer_error(hl::haven_error(&e))),
                             };
                             out.push((w, msg));
                         }
                     }
                     Kind::Cancel(None) => {}
+                    Kind::Run(key, step) => g.run_step(&self.salt, key, step, res, &mut out),
+                    Kind::CancelRun(reply) => cancelled(reply, res.map(|_| ()), &mut out),
                 }
             }
         }

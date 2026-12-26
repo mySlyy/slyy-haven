@@ -76,7 +76,7 @@ Haven talks only to Slyyd, never to `pi` directly.
 | L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only | Phase 3 |
 | M1 | `chat/stream` → RACP `completion/stream` (classes fast, smart; vision / embed error until RACP has them), idempotent, `app` = caller's app key | Phase 3 |
 | M2 | `chat/cancel` → `completion/cancel`; an app's streams are cancelled when it disconnects | Phase 3 |
-| A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | After phase 3; needs hub spec 002 |
+| A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | Runs and cancel done; `app_tools/call` next; `assist/confirm` waits for slyyd W1-W3 |
 | F1 | One-way folder sync desktop → DART, files over 25 MB skipped, per-folder grant period (P11, P12, P23 open) | Later |
 | U1 | Usage per app, class and day (metered in Slyyd per app key, P8) | Later |
 | D1 | `haven doctor`: socket, state, grants, link state, Slyyd reachability; never a secret | Done (link state: phase 3) |

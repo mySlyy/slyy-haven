@@ -181,7 +181,7 @@ fn serve(mut s: TcpStream, log: Log) {
         match (kind, method.as_str()) {
             (_, "connection/initialize") => reply(
                 &mut s,
-                r#"{"protocolVersion":"1.0","server":{"name":"mock","version":"0"},"connectionId":"c1","principal":{"subject":"d1","roles":["controller","approver"]},"limits":{"maxFrameBytes":1048576}}"#,
+                r#"{"protocolVersion":"1.0","server":{"name":"mock","version":"0"},"connectionId":"c1","principal":{"subject":"d1","roles":["controller","approver"]},"capabilities":{"serverRequests":true,"toolRelay":true},"limits":{"maxFrameBytes":1048576}}"#,
             ),
             ("pairing", "connection/pair") => reply(
                 &mut s,
@@ -244,9 +244,80 @@ fn serve(mut s: TcpStream, log: Log) {
                     &rpc::notification("completion/delta", json::parse(&d).unwrap()),
                 );
             }
+            ("device", "session/create") => match str_at(&p, "agent").as_str() {
+                "mailr" => {
+                    // A session per run, named after its idempotency key.
+                    let key = str_at(p.get("context").unwrap(), "idempotencyKey");
+                    reply(&mut s, &format!(r#"{{"session":{{"id":"ses-{key}"}}}}"#));
+                }
+                _ => remote_error(&mut s, &id, "FORBIDDEN"),
+            },
+            ("device", "turn/start") => {
+                let ses = str_at(&p, "sessionId");
+                let turn = ses.replace("ses-", "turn-");
+                match str_at(p.get("input").unwrap(), "text").as_str() {
+                    "busy" => remote_error(&mut s, &id, "RATE_LIMITED"),
+                    prompt => {
+                        reply(
+                            &mut s,
+                            &format!(r#"{{"accepted":true,"turn":{{"id":"{turn}"}}}}"#),
+                        );
+                        event(&mut s, &ses, "turn.started", r#"{"turn":{}}"#);
+                        text_delta(&mut s, &ses, "m0", "Looking.");
+                        if prompt == "search" {
+                            finish_turn(&mut s, &ses);
+                        }
+                    }
+                }
+            }
+            ("device", "turn/cancel") => {
+                let ses = str_at(&p, "turnId").replace("turn-", "ses-");
+                event(&mut s, &ses, "turn.canceled", r#"{"turn":{}}"#);
+                reply(&mut s, r#"{"turn":{"status":"canceled"}}"#);
+            }
             _ => panic!("unexpected {kind} call {method}"),
         }
     }
+}
+
+fn str_at(v: &json::Value, key: &str) -> String {
+    let s = v.get(key).and_then(|x| x.as_str());
+    s.unwrap_or_else(|| panic!("{key} missing")).to_string()
+}
+
+fn remote_error(s: &mut TcpStream, id: &json::Value, code: &str) {
+    let e = r#"{"jsonrpc":"2.0","id":ID,"error":{"code":-32000,"message":"no","data":{"code":"CODE","message":"no","retriable":false,"traceId":"t"}}}"#;
+    send(s, &e.replace("ID", &id.to_json()).replace("CODE", code));
+}
+
+fn event(s: &mut TcpStream, ses: &str, kind: &str, payload: &str) {
+    let turn = ses.replace("ses-", "turn-");
+    let e =
+        format!(r#"{{"sessionId":"{ses}","turnId":"{turn}","kind":"{kind}","payload":{payload}}}"#);
+    send(
+        s,
+        &rpc::notification("session/event", json::parse(&e).unwrap()),
+    );
+}
+
+fn text_delta(s: &mut TcpStream, ses: &str, item: &str, text: &str) {
+    let p =
+        format!(r#"{{"itemType":"message","itemId":"{item}","event":{{"deltaText":"{text}"}}}}"#);
+    event(s, ses, "item.delta", &p);
+}
+
+/// The rest of a turn: a step, text, a source, a draft and the end.
+fn finish_turn(s: &mut TcpStream, ses: &str) {
+    for item in [
+        r#"{"content":{"toolName":"mailr__search_mail","isError":false}}"#,
+        r#"{"content":{"toolName":"records__search","title":"records · Search","isError":false}}"#,
+        r#"{"content":{"sources":[{"title":"Contract 2025","uri":"records://CON-1"}]}}"#,
+        r#"{"content":{},"proposal":{"id":"prop_1","kind":"draft","body":"Dear Anna","to":["anna@example.com"]}}"#,
+    ] {
+        event(s, ses, "item.completed", &format!(r#"{{"item":{item}}}"#));
+    }
+    text_delta(s, ses, "m1", "Two mails.");
+    event(s, ses, "turn.completed", r#"{"turn":{}}"#);
 }
 
 struct Daemon {
@@ -570,4 +641,160 @@ fn pairing_refusals() {
     // A non-loopback ws:// URL is refused before any connection.
     let (ok, out) = d.cli(&["pair", PAIRING, "ws://dart.example.com/v1/racp/ws"]);
     assert!(!ok && out.contains("wss://"), "{out}");
+}
+
+const SEARCH: &str =
+    r#"{"name":"mailr__search_mail","description":"Search","input_schema":{"type":"object"}}"#;
+
+/// The app key in this app's own `grants/list` answer.
+fn app_key(list: &str) -> String {
+    let v = json::parse(list).unwrap();
+    let app = v.get("result").and_then(|r| r.get("app"));
+    app.and_then(|a| a.as_str()).unwrap().to_string()
+}
+
+impl Daemon {
+    /// An app that has the agent grant.
+    fn assistant(&self) -> App {
+        let mut a = self.app();
+        let init = a.call(
+            "haven/initialize",
+            r#"{"protocol":"haven.v1.1","app":{"name":"Link Test"}}"#,
+        );
+        assert!(init.contains(r#""protocol":"haven.v1.1""#), "{init}");
+        let r = a.call("grants/request", r#"{"agent":true}"#);
+        if r.contains("pending") {
+            let id = r.split(r#""request_id":""#).nth(1).unwrap();
+            let id = id.split('"').next().unwrap().to_string();
+            assert!(self.cli(&["grants", "approve", &id]).0);
+            assert!(a.line().contains("grants/decided"));
+        }
+        a
+    }
+}
+
+impl App {
+    fn assist(&mut self, prompt: &str) -> String {
+        self.call(
+            "assist/run",
+            &format!(
+                r#"{{"agent":"mailr","prompt":"{prompt}","context":{{"kind":"reading","text":"Hello","time_zone":"Europe/Vienna"}}}}"#
+            ),
+        )
+    }
+
+    fn started(&mut self, prompt: &str) -> String {
+        let r = self.assist(prompt);
+        let id = r
+            .split(r#""run_id":""#)
+            .nth(1)
+            .unwrap_or_else(|| panic!("{r}"));
+        let id = id.split('"').next().unwrap().to_string();
+        let text = self.line();
+        assert!(
+            text.contains(&id) && text.contains(r#""text":"Looking.""#),
+            "{text}"
+        );
+        id
+    }
+}
+
+#[test]
+fn an_app_run_goes_to_slyyd_and_comes_back() {
+    let m = Mock::start();
+    let d = Daemon::start("assist");
+    d.pair(&m);
+    let mut a = d.assistant();
+    let run = a.started("search");
+    for want in [
+        r#""kind":"step","text":"records · Search""#,
+        r#""kind":"source","title":"Contract 2025","uri":"records://CON-1""#,
+        r#""kind":"proposal","proposal":{"type":"draft","body":"Dear Anna","to":["anna@example.com"]}"#,
+        r#""kind":"text","text":"\n\nTwo mails.""#,
+        r#""kind":"done""#,
+    ] {
+        let e = a.line();
+        assert!(
+            e.contains("assist/event") && e.contains(&run) && e.contains(want),
+            "{want}: {e}"
+        );
+    }
+    // What Slyyd was sent: the verified app key and RACP names.
+    for want in [
+        r#""agent":"mailr","app":"exe:"#,
+        r#""ephemeral":true"#,
+        r#""appContext":{"kind":"reading","text":"Hello","timeZone":"Europe/Vienna"}"#,
+    ] {
+        assert!(m.logged(want), "{want}: {:?}", m.log.lock().unwrap());
+    }
+
+    let busy = a.assist("busy");
+    assert!(
+        busy.contains("-32006") && busy.contains("RATE_LIMITED"),
+        "{busy}"
+    );
+    let other = a.call("assist/run", r#"{"agent":"writer","prompt":"Hi"}"#);
+    assert!(other.contains("-32003"), "not this app's agent: {other}");
+    // Without app_tools/call, a run that lists tools is "not available yet".
+    let tools = a.call(
+        "assist/run",
+        &format!(r#"{{"agent":"mailr","prompt":"Hi","tools":[{SEARCH}]}}"#),
+    );
+    assert!(tools.contains("-32601"), "{tools}");
+}
+
+#[test]
+fn a_run_ends_when_the_user_or_the_app_stops_it() {
+    let m = Mock::start();
+    let d = Daemon::start("assist-stop");
+    d.pair(&m);
+    let mut a = d.assistant();
+    let run = a.started("hold");
+    // Someone else's run cannot be cancelled, or be told from one that ended.
+    let mut b = d.assistant();
+    let ask = format!(r#"{{"run_id":"{run}"}}"#);
+    assert!(b.call("assist/cancel", &ask).contains(r#""result":{}"#));
+    assert!(!m.logged("turn/cancel"));
+    a.send("assist/cancel", &ask);
+    let e = a.line();
+    assert!(
+        e.contains(r#""kind":"error""#) && e.contains("CANCELED"),
+        "{e}"
+    );
+    assert!(a.line().contains(r#""result":{}"#));
+
+    // Hub spec 003, H3: closing the connection cancels its runs.
+    let run = b.started("hold");
+    drop(b);
+    m.wait_for(&format!(r#""turnId":"{run}""#));
+
+    // A revoked grant stops the run that is using it.
+    let run = a.started("hold");
+    let app = app_key(&a.call("grants/list", "{}"));
+    assert!(d.cli(&["grants", "revoke", &app]).0);
+    let e = a.line();
+    assert!(e.contains(&run) && e.contains(r#""kind":"error""#), "{e}");
+    let again = a.assist("hold");
+    assert!(again.contains("-32003"), "{again}");
+}
+
+#[test]
+fn a_run_ends_with_an_error_when_the_link_is_lost() {
+    let m = Mock::start();
+    let d = Daemon::start("assist-lost");
+    d.pair(&m);
+    let mut a = d.assistant();
+    a.started("hold");
+    assert!(d.cli(&["unpair"]).0);
+    let e = a.line();
+    assert!(
+        e.contains(r#""kind":"error""#) && e.contains("-32007"),
+        "{e}"
+    );
+    d.wait_state("unpaired");
+    let r = a.assist("hold");
+    assert!(
+        r.contains("-32007") && r.contains(r#""configured":false"#),
+        "{r}"
+    );
 }

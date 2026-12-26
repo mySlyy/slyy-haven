@@ -131,12 +131,13 @@ fn handshake_errors_and_permissions() {
         "{init}"
     );
     assert!(a.call("nope", "{}").contains("-32601"));
-    // Hub spec 003: v1.1 methods not served yet answer -32601, so consumers
-    // show "not available yet". Flips to served in phase 4 (spec 002).
-    for m in ["assist/run", "assist/cancel", "assist/confirm"] {
-        let r = a.call(m, "{}");
-        assert!(r.contains("-32601"), "{m}: {r}");
-    }
+    // Hub spec 003: a method not served yet answers -32601, so consumers show
+    // "not available yet". Writes (assist/confirm) wait for slyyd W1-W3.
+    assert!(a.call("assist/confirm", "{}").contains("-32601"));
+    // An app run needs the user's consent, then a pairing.
+    assert!(a.call("assist/run", "{}").contains("-32602"));
+    let run = r#"{"agent":"mailr","prompt":"Hi"}"#;
+    assert!(a.call("assist/run", run).contains("-32003"));
     // A third-party app may not decide grants or change config.
     assert!(a
         .call("grants/decide", r#"{"request_id":"r1","allow":true}"#)

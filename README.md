@@ -21,12 +21,13 @@ only secret is its own device credential".
 
 | Done | Not yet |
 | --- | --- |
-| JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | `link/changed` notification, `assist/*` (haven.v1.1), agent pass-through (phase 4) |
+| JSON codec, JSON-RPC 2.0, HTTP/1.1 head + request writer — dependency-free, fuzzed | `link/changed` notification, `app_tools/call` and `assist/confirm` (haven.v1.1), agent pass-through (phase 4) |
 | RACP link to Slyyd (phase 3, see below): pairing, keystore, SPKI pins, `chat/stream` → `completion/stream` | Consent UI: CLI only since the tray was removed (2026-12-05) |
 | Socket server, thread per connection, socket mode 0600, same-uid check | Usage view, self-update |
 | App identity: audit token → code signature vs Slyy Team ID | |
 | Per-app grants (classes, agent access), consent requests, deny cooldown, revoke; persisted as JSON (0600) | Secure Enclave device key for Slyyd sign-in |
 | `chat/stream` / `chat/cancel` forwarded to Slyyd over RACP; grants checked first | |
+| `assist/run` / `assist/cancel` (haven.v1.1): app runs in the DART, without app tools yet, see [App runs](#app-runs) | |
 | Wire types generated from the hub contract (`haven-core/src/proto.rs`, B1); CI checks pin and output | |
 | OS TLS (SecureTransport), HTTPS proxy; `doctor` shows pairing and link state (no secrets) | |
 | One signed, notarized `havend` that installs itself as a per-user launch agent (`haven install`, [`docs/install_macos.md`](docs/install_macos.md)) | |
@@ -43,7 +44,9 @@ only secret is its own device credential".
 | `chat/stream` | granted apps | `class` defaults to `smart`; forwarded as RACP `completion/stream` (hub spec 001); result `{stream_id}`, then `chat/delta` notifications to this connection, ending in one with `finish`. `vision` / `embed` answer `PROVIDER_ERROR` (`data.hint` `CAPABILITY_UNAVAILABLE`) until RACP has them |
 | `chat/cancel` | granted apps | `{stream_id}` → `{cancelled}`; forwarded as `completion/cancel`; only the connection that started the stream can cancel it. Closing the connection cancels its open streams |
 | `link/status` | any | `{state, url, device_id, spki_pinned, racp}`; never the token |
-| `assist/run`, `assist/cancel`, `assist/confirm`; `app_tools/call` (Haven → app) | granted apps (`agent`) | haven.v1.1 (hub ADR 0008): types generated, not served yet, so `-32601` and no `assist` capability until phase 3 |
+| `assist/run`, `assist/cancel` | granted apps (`agent`) | haven.v1.1 (hub ADR 0008), see [App runs](#app-runs). `-32601` when Slyyd does not serve runs, and for a run that lists `tools` until `app_tools/call` is served. `assist` joins `capabilities` with it |
+| `app_tools/call` (Haven → app) | granted apps (`agent`) | Not served yet |
+| `assist/confirm` | granted apps (`agent`) | Not served yet (`-32601`): needs data-source writes in Slyyd (slyyd W1-W3) |
 
 Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRANT_DENIED,
 `-32004` FORBIDDEN, `-32006` PROVIDER_ERROR, `-32007` SLYYD_UNAVAILABLE (`data.configured`),
@@ -84,6 +87,11 @@ Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRAN
   `-32602`; `UNAUTHORIZED`, `FORBIDDEN`, `METHOD_NOT_FOUND`, `CAPABILITY_UNAVAILABLE`,
   `PROTOCOL_MISMATCH`, `AGENT_UNAVAILABLE` → `SLYYD_UNAVAILABLE`; others (`RATE_LIMITED`, …) →
   `PROVIDER_ERROR`. `data.hint` carries the RACP code and `(retriable)`.
+- <a id="app-runs"></a>**App runs** (`runs.rs`, mapping in `haven-core/src/assist.rs`; hub specs 002, 003).
+  `assist/run` → `session/create` (ephemeral, one per run) → `turn/start`; `run_id` is the turn's
+  id. `session/event` → `assist/event`. `FORBIDDEN` → `GRANT_DENIED` (this app may not run this
+  agent). Closing the app's connection or revoking its grant cancels its runs. Haven keeps no prompt
+  or answer.
 - **States** (`link/status`, `haven doctor`): `unpaired`, `paired` (not tried yet), `connecting`,
   `connected`, `revoked`, `repair_needed`.
 - **Tests.** `crates/havend/tests/link.rs` runs havend against a mock RACP-WS server
@@ -109,7 +117,7 @@ Consumers (Mailr, ...) test their client against a real `havend`. The release bu
 
 - Download: `gh run download <run-id> -R mySlyy/slyy-haven -n havend-debug-macos-arm64`; latest green main: `gh run list -R mySlyy/slyy-haven -w ci -b main -s success -L 1 --json databaseId -q '.[0].databaseId'`. Artifact zip drops the exec bit: `chmod u+x havend`. Retention 90 days.
 - Run: `HAVEN_SOCKET=$T/h.sock HAVEN_DATA_DIR=$T/d HAVEN_TEST_KEYSTORE_DIR=$T/d havend serve`; approve grants with `havend grants approve r1` (same env).
-- Reference flow: `scripts/smoke_debug_havend.py <havend>` (S3, G1–G2, `chat/stream` → `SLYYD_UNAVAILABLE` unpaired, v1.1 `assist/*` → `-32601`, `FORBIDDEN`). CI runs it on the artifact before upload.
+- Reference flow: `scripts/smoke_debug_havend.py <havend>` (S3, G1–G2, `chat/stream` → `SLYYD_UNAVAILABLE` unpaired, `assist/run` → `GRANT_DENIED` without the agent grant, `assist/confirm` → `-32601`, `FORBIDDEN`). CI runs it on the artifact before upload.
 
 ## Build
 
