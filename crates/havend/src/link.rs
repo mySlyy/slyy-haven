@@ -335,7 +335,7 @@ pub(crate) struct Inner {
 }
 
 pub struct Link {
-    st: Shared,
+    pub(crate) st: Shared,
     pub(crate) inner: Mutex<Inner>,
     /// Self-pipe: [read, write]. A byte wakes the I/O thread.
     wake: [RawFd; 2],
@@ -345,7 +345,7 @@ pub struct Link {
 
 pub(crate) type Out = Vec<(Writer, String)>;
 
-fn deliver(out: Out) {
+pub(crate) fn deliver(out: Out) {
     for (w, msg) in out {
         // The app may be gone; its streams are cancelled when its thread ends.
         let _ = rpc::write_message(&mut *w.lock().unwrap(), &msg);
@@ -848,7 +848,9 @@ impl Link {
                     };
                     match k {
                         Kind::Start(hid, id) => g.started(&self.salt, &hid, id, Err(e), &mut out),
-                        Kind::Run(key, step) => g.run_step(&self.salt, key, step, Err(e), &mut out),
+                        Kind::Run(key, step) => {
+                            g.run_unanswered(&self.salt, key, step, e, &mut out)
+                        }
                         Kind::CancelRun(reply) => cancelled(reply, Err(e), &mut out),
                         Kind::Cancel(Some((w, id))) => {
                             if let Some(w) = w.upgrade() {
@@ -916,7 +918,7 @@ impl Link {
                         g.delta(p, &mut out);
                     }
                 } else if m == racp::notification::SESSION_EVENT {
-                    g.run_event(v.get("params").unwrap_or(&null), &mut out);
+                    g.run_event(&self.salt, v.get("params").unwrap_or(&null), &mut out);
                 }
             } else if let Some(id) = v.get("id").and_then(Value::as_f64) {
                 let Some(i) = g.pending.iter().position(|p| p.0 as f64 == id) else {

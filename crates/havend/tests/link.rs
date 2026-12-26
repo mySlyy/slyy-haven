@@ -728,6 +728,12 @@ impl App {
 
     /// The app's own tool call: checks it and answers.
     fn answer(&mut self, run: &str, result: &str) {
+        let id = self.asked(run);
+        self.reply(&id, result);
+    }
+
+    /// The id of the tool call the app is asked to answer.
+    fn asked(&mut self, run: &str) -> String {
         let call = self.line();
         assert!(
             call.contains("app_tools/call")
@@ -736,7 +742,10 @@ impl App {
                 && call.contains(r#""arguments":{"query":"Nordwerk"}"#),
             "{call}"
         );
-        let id = json::parse(&call).unwrap().get("id").unwrap().to_json();
+        json::parse(&call).unwrap().get("id").unwrap().to_json()
+    }
+
+    fn reply(&mut self, id: &str, result: &str) {
         let msg = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#);
         rpc::write_message(&mut self.s, &msg).unwrap();
     }
@@ -834,6 +843,41 @@ fn a_run_ends_when_the_user_or_the_app_stops_it() {
     assert!(e.contains(&run) && e.contains(r#""kind":"error""#), "{e}");
     let again = a.assist("hold");
     assert!(again.contains("-32003"), "{again}");
+}
+
+#[test]
+fn a_stopped_run_takes_nothing_more_from_the_app() {
+    const SECRET: &str = r#"{"content":[{"type":"text","text":"PRIVATE-MAIL"}]}"#;
+    let m = Mock::start();
+    let d = Daemon::start("assist-late");
+    d.pair(&m);
+
+    // Cancelled while the app is still reading its mail.
+    let mut a = d.assistant();
+    let run = a.started("search");
+    let call = a.asked(&run);
+    a.send("assist/cancel", &format!(r#"{{"run_id":"{run}"}}"#));
+    m.wait_for("TOOL_FAILED");
+    a.reply(&call, SECRET);
+    while !a.line().contains(r#""result":{}"#) {}
+
+    // Revoked: the app hears it at once, and its answer goes nowhere.
+    let mut b = d.assistant();
+    let run = b.started("search");
+    let call = b.asked(&run);
+    let app = app_key(&b.call("grants/list", "{}"));
+    assert!(d.cli(&["grants", "revoke", &app]).0);
+    let e = b.line();
+    assert!(
+        e.contains(&run) && e.contains(r#""kind":"error""#) && e.contains("-32003"),
+        "{e}"
+    );
+    b.reply(&call, SECRET);
+    // The mock's turn goes on and tells its story; the app hears none of it.
+    let next = b.call("grants/list", "{}");
+    assert!(next.contains(r#""result""#), "{next}");
+    m.wait_for(&format!(r#""turnId":"{run}""#));
+    assert!(!m.logged("PRIVATE-MAIL"), "{:?}", m.log.lock().unwrap());
 }
 
 #[test]

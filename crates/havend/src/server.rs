@@ -453,7 +453,7 @@ fn assist_run(s: &Session, st: &Shared, link: &Link, id: Value, p: &Value) -> Re
     if !paired {
         return Err(not_paired(configured));
     }
-    link.run_agent(s.conn, &s.w, id, &s.app, p, size)
+    link.run_agent(s.conn, Arc::downgrade(&s.w), id, &s.app, p, size)
 }
 
 /// `link/pair`: exchange the code for a device token (no lock held while

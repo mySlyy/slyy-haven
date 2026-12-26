@@ -90,8 +90,9 @@ Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRAN
   `assist/run` → `session/create` (ephemeral, one per run) → `tools/advertise` → `turn/start`;
   `run_id` is the turn's id. `session/event` → `assist/event`; `tool/execute` → `app_tools/call`,
   only for tools the app listed in that run. `FORBIDDEN` → `GRANT_DENIED` (this app may not run
-  this agent). Closing the app's connection or revoking its grant cancels its runs. Haven keeps no
-  prompt, answer or tool result.
+  this agent). Closing the app's connection or revoking its grant cancels its runs. An app
+  has at most 3 runs open (`PROVIDER_ERROR`, hint `RATE_LIMITED (retriable)`), so that it cannot
+  take every slot of the DART. Haven keeps no prompt, answer or tool result.
 - **States** (`link/status`, `haven doctor`): `unpaired`, `paired` (not tried yet), `connecting`,
   `connected`, `revoked`, `repair_needed`.
 - **Tests.** `crates/havend/tests/link.rs` runs havend against a mock RACP-WS server
