@@ -55,8 +55,8 @@ Hand-written parsers sit on trust boundaries, so each has a fuzz target from day
 3. **Slyyd link (B4).** Pairing, RACP client over WSS with SPKI pins, keystore, `chat/stream` →
    `completion/stream`. Unblocked by hub ADR 0005 and spec 001; needs a Slyyd with `completion/*` (B3) for
    end-to-end tests.
-4. **App assistants (haven.v1.1, hub ADR 0008).** `assist/run` and `assist/cancel` done (hub spec
-   002); `app_tools/call` is next, `assist/confirm` waits for data-source writes in slyyd.
+4. **App assistants (haven.v1.1, hub ADR 0008).** `assist/run`, `assist/cancel` and `app_tools/call`
+   done (hub spec 002); `assist/confirm` waits for data-source writes in slyyd.
 5. **Mailr and Shot through Haven; enterprise; HavenKit on mobile.** Linux and Windows are not planned (hub ADR 0011).
 
 ## Size guardrails in CI

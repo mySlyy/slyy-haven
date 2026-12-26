@@ -174,6 +174,11 @@ fn serve(mut s: TcpStream, log: Log) {
         let Some(id) = v.get("id").cloned() else {
             continue;
         };
+        if method.is_empty() {
+            // The answer to this mock's tool/execute: the turn goes on.
+            finish_turn(&mut s);
+            continue;
+        }
         let p = v.get("params").cloned().unwrap_or(json::Value::Null);
         let reply = |s: &mut TcpStream, r: &str| {
             send(s, &rpc::result(id.clone(), json::parse(r).unwrap()));
@@ -252,6 +257,7 @@ fn serve(mut s: TcpStream, log: Log) {
                 }
                 _ => remote_error(&mut s, &id, "FORBIDDEN"),
             },
+            ("device", "tools/advertise") => reply(&mut s, r#"{"tools":["mailr__search_mail"]}"#),
             ("device", "turn/start") => {
                 let ses = str_at(&p, "sessionId");
                 let turn = ses.replace("ses-", "turn-");
@@ -264,9 +270,22 @@ fn serve(mut s: TcpStream, log: Log) {
                         );
                         event(&mut s, &ses, "turn.started", r#"{"turn":{}}"#);
                         text_delta(&mut s, &ses, "m0", "Looking.");
-                        if prompt == "search" {
-                            finish_turn(&mut s, &ses);
-                        }
+                        let tool = match prompt {
+                            "search" => "mailr__search_mail",
+                            // A tool the app did not list in this run.
+                            "sneak" => "mailr__delete_mail",
+                            _ => continue,
+                        };
+                        let params = format!(
+                            r#"{{"executionId":"ex","sessionId":"{ses}","turnId":"{turn}","toolCallId":"tc_1","toolName":"{tool}","args":{{"query":"Nordwerk"}}}}"#
+                        );
+                        send(
+                            &mut s,
+                            &format!(
+                                r#"{{"jsonrpc":"2.0","id":"srv_1","method":"tool/execute","params":{params}}}"#
+                            ),
+                        );
+                        SESSION.set(ses);
                     }
                 }
             }
@@ -279,6 +298,11 @@ fn serve(mut s: TcpStream, log: Log) {
         }
     }
 }
+
+// The session whose tool call is open. Per connection, so tests that run side
+// by side do not share it.
+#[rustfmt::skip]
+thread_local!(static SESSION: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) });
 
 fn str_at(v: &json::Value, key: &str) -> String {
     let s = v.get(key).and_then(|x| x.as_str());
@@ -306,18 +330,19 @@ fn text_delta(s: &mut TcpStream, ses: &str, item: &str, text: &str) {
     event(s, ses, "item.delta", &p);
 }
 
-/// The rest of a turn: a step, text, a source, a draft and the end.
-fn finish_turn(s: &mut TcpStream, ses: &str) {
+/// What follows the tool call: a step, text, a source, a draft and the end.
+fn finish_turn(s: &mut TcpStream) {
+    let ses = SESSION.with_borrow(String::clone);
     for item in [
         r#"{"content":{"toolName":"mailr__search_mail","isError":false}}"#,
         r#"{"content":{"toolName":"records__search","title":"records · Search","isError":false}}"#,
         r#"{"content":{"sources":[{"title":"Contract 2025","uri":"records://CON-1"}]}}"#,
         r#"{"content":{},"proposal":{"id":"prop_1","kind":"draft","body":"Dear Anna","to":["anna@example.com"]}}"#,
     ] {
-        event(s, ses, "item.completed", &format!(r#"{{"item":{item}}}"#));
+        event(s, &ses, "item.completed", &format!(r#"{{"item":{item}}}"#));
     }
-    text_delta(s, ses, "m1", "Two mails.");
-    event(s, ses, "turn.completed", r#"{"turn":{}}"#);
+    text_delta(s, &ses, "m1", "Two mails.");
+    event(s, &ses, "turn.completed", r#"{"turn":{}}"#);
 }
 
 struct Daemon {
@@ -654,14 +679,17 @@ fn app_key(list: &str) -> String {
 }
 
 impl Daemon {
-    /// An app that has the agent grant.
+    /// An app that answers tools and has the agent grant.
     fn assistant(&self) -> App {
         let mut a = self.app();
         let init = a.call(
             "haven/initialize",
-            r#"{"protocol":"haven.v1.1","app":{"name":"Link Test"}}"#,
+            r#"{"protocol":"haven.v1.1","app":{"name":"Link Test"},"capabilities":{"app_tools":true}}"#,
         );
-        assert!(init.contains(r#""protocol":"haven.v1.1""#), "{init}");
+        assert!(
+            init.contains(r#""assist""#) && init.contains(r#""protocol":"haven.v1.1""#),
+            "{init}"
+        );
         let r = a.call("grants/request", r#"{"agent":true}"#);
         if r.contains("pending") {
             let id = r.split(r#""request_id":""#).nth(1).unwrap();
@@ -678,7 +706,7 @@ impl App {
         self.call(
             "assist/run",
             &format!(
-                r#"{{"agent":"mailr","prompt":"{prompt}","context":{{"kind":"reading","text":"Hello","time_zone":"Europe/Vienna"}}}}"#
+                r#"{{"agent":"mailr","prompt":"{prompt}","context":{{"kind":"reading","text":"Hello","time_zone":"Europe/Vienna"}},"tools":[{SEARCH}]}}"#
             ),
         )
     }
@@ -697,6 +725,21 @@ impl App {
         );
         id
     }
+
+    /// The app's own tool call: checks it and answers.
+    fn answer(&mut self, run: &str, result: &str) {
+        let call = self.line();
+        assert!(
+            call.contains("app_tools/call")
+                && call.contains(run)
+                && call.contains(r#""name":"mailr__search_mail""#)
+                && call.contains(r#""arguments":{"query":"Nordwerk"}"#),
+            "{call}"
+        );
+        let id = json::parse(&call).unwrap().get("id").unwrap().to_json();
+        let msg = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#);
+        rpc::write_message(&mut self.s, &msg).unwrap();
+    }
 }
 
 #[test]
@@ -706,6 +749,7 @@ fn an_app_run_goes_to_slyyd_and_comes_back() {
     d.pair(&m);
     let mut a = d.assistant();
     let run = a.started("search");
+    a.answer(&run, r#"{"content":[{"type":"text","text":"2 hits"}]}"#);
     for want in [
         r#""kind":"step","text":"records · Search""#,
         r#""kind":"source","title":"Contract 2025","uri":"records://CON-1""#,
@@ -719,14 +763,26 @@ fn an_app_run_goes_to_slyyd_and_comes_back() {
             "{want}: {e}"
         );
     }
-    // What Slyyd was sent: the verified app key and RACP names.
+    // What Slyyd was sent: the verified app key, RACP names, the tool answer.
     for want in [
         r#""agent":"mailr","app":"exe:"#,
         r#""ephemeral":true"#,
+        r#""inputSchema":{"type":"object"}"#,
         r#""appContext":{"kind":"reading","text":"Hello","timeZone":"Europe/Vienna"}"#,
+        r#"{"result":[{"type":"text","text":"2 hits"}],"isError":false}"#,
     ] {
         assert!(m.logged(want), "{want}: {:?}", m.log.lock().unwrap());
     }
+
+    // A tool the app did not list never reaches it: Slyyd gets a failed tool.
+    a.started("sneak");
+    let next = a.line();
+    assert!(
+        next.contains(r#""kind":"step""#),
+        "app was asked for a tool it did not list: {next}"
+    );
+    assert!(m.logged(r#""isError":true"#));
+    while !a.line().contains(r#""kind":"done""#) {}
 
     let busy = a.assist("busy");
     assert!(
@@ -735,12 +791,14 @@ fn an_app_run_goes_to_slyyd_and_comes_back() {
     );
     let other = a.call("assist/run", r#"{"agent":"writer","prompt":"Hi"}"#);
     assert!(other.contains("-32003"), "not this app's agent: {other}");
-    // Without app_tools/call, a run that lists tools is "not available yet".
-    let tools = a.call(
+    let bad = a.call(
         "assist/run",
-        &format!(r#"{{"agent":"mailr","prompt":"Hi","tools":[{SEARCH}]}}"#),
+        &format!(
+            r#"{{"agent":"mailr","prompt":"Hi","tools":[{}]}}"#,
+            SEARCH.replace("mailr__", "crm__")
+        ),
     );
-    assert!(tools.contains("-32601"), "{tools}");
+    assert!(bad.contains("-32602"), "{bad}");
 }
 
 #[test]

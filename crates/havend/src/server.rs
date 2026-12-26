@@ -169,6 +169,8 @@ struct Session {
     name: Option<String>,
     app: String,
     haven: bool,
+    /// The app answers `app_tools/call` (hub spec 003, T1).
+    app_tools: bool,
     w: Writer,
     conn: u64,
 }
@@ -190,6 +192,7 @@ fn handle(
         name: None,
         app: peer.app_key(),
         haven: peer.is_haven(),
+        app_tools: false,
         w: Arc::new(Mutex::new(BufWriter::new(stream))),
         conn,
     };
@@ -198,7 +201,15 @@ fn handle(
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match rpc::parse_request(&line) {
+        let msg = match rpc::parse_value(&line) {
+            Ok(v) if rpc::is_response(&v) => {
+                link.app_answer(conn, &v);
+                continue;
+            }
+            Ok(v) => rpc::request_of(v),
+            Err(e) => Err(e),
+        };
+        let reply = match msg {
             Err((id, e)) => Some(rpc::error(id, e)),
             Ok(req) => {
                 let id = req.id.clone();
@@ -262,7 +273,7 @@ fn dispatch(
     req: Request,
 ) -> Result<Option<Value>, RpcError> {
     if req.method == method::HAVEN_INITIALIZE {
-        return initialize(s, peer, st, &req.params).map(Some);
+        return initialize(s, peer, st, link, &req.params).map(Some);
     }
     if s.name.is_none() {
         return Err(RpcError::new(
@@ -429,13 +440,7 @@ fn not_paired(configured: bool) -> RpcError {
 fn assist_run(s: &Session, st: &Shared, link: &Link, id: Value, p: &Value) -> Result<(), RpcError> {
     let size = p.to_json().len();
     let p = params(proto::AssistRunParams::from_json(p))?;
-    if p.tools.as_ref().is_some_and(|t| !t.is_empty()) {
-        return Err(RpcError::new(
-            code::METHOD_NOT_FOUND,
-            "runs with app tools are not served yet",
-        ));
-    }
-    assist::check(&p, false).map_err(bad)?;
+    assist::check(&p, s.app_tools).map_err(bad)?;
     let (paired, configured) =
         {
             let g = st.lock().unwrap();
@@ -507,7 +512,13 @@ fn display_name(raw: Option<&str>) -> String {
     }
 }
 
-fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Value, RpcError> {
+fn initialize(
+    s: &mut Session,
+    peer: &Peer,
+    st: &Shared,
+    link: &Link,
+    p: &Value,
+) -> Result<Value, RpcError> {
     let p = params(proto::InitializeParams::from_json(p))?;
     if !rpc::protocol_compatible(&p.protocol) {
         return Err(
@@ -524,6 +535,12 @@ fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Va
     }
     // The self-declared name is display-only (consent sheet); identity is the peer.
     s.name = Some(display_name(p.app.as_ref().and_then(|a| a.name.as_deref())));
+    s.app_tools = p.capabilities.and_then(|c| c.app_tools) == Some(true);
+    let mut capabilities = vec!["grants", "models", "chat", "link"];
+    // Only what the paired Slyyd serves now, so an app can hide the rest.
+    if link.serves_runs() {
+        capabilities.push("assist");
+    }
     Ok(proto::InitializeResult {
         protocol: rpc::agreed(&p.protocol).to_string(),
         server: proto::InitializeResultServer {
@@ -534,9 +551,7 @@ fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Va
             app: s.app.clone(),
             signature_verified: peer.signature_verified,
         },
-        capabilities: ["grants", "models", "chat", "link"]
-            .map(String::from)
-            .to_vec(),
+        capabilities: capabilities.into_iter().map(String::from).collect(),
         grants: own_grant(s, st),
     }
     .to_json())

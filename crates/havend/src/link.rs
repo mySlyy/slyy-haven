@@ -204,7 +204,10 @@ impl Ws {
                 ]),
             ),
             ("bindings", Value::Arr(vec![Value::str("RACP-WS")])),
-            ("capabilities", Value::Obj(Vec::new())),
+            (
+                "capabilities",
+                Value::obj([("toolRelay", Value::Bool(true))]),
+            ),
             ("maxReceiveBytes", Value::Num(MAX_MESSAGE as f64)),
         ]);
         let r = self.call(0, rm::CONNECTION_INITIALIZE, params)?;
@@ -892,7 +895,12 @@ impl Link {
             let mut g = self.inner.lock().unwrap();
             if let Some(m) = v.get("method").and_then(Value::as_str) {
                 if let Some(id) = v.get("id") {
-                    // A server request (approval/request, ...): Haven takes none.
+                    if m == racp::server_request::TOOL_EXECUTE {
+                        g.tool_execute(id.clone(), v.get("params").unwrap_or(&null), &mut out);
+                        drop(g);
+                        return deliver(out);
+                    }
+                    // Any other server request (approval/request, ...).
                     let data = racp::RemoteError {
                         code: racp::error_code::METHOD_NOT_FOUND.into(),
                         message: format!("Haven does not handle {m}"),

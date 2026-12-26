@@ -1,16 +1,19 @@
-//! App runs over the Slyyd link: haven.v1.1 `assist/*` (hub ADR 0008, specs
-//! 002 and 003). Each run is one ephemeral RACP session
+//! App runs over the Slyyd link: haven.v1.1 `assist/*` and `app_tools/call`
+//! (hub ADR 0008, specs 002 and 003). Each run is one ephemeral RACP session
 //! with one turn; `run_id` is the turn's id.
 //!
-//! Haven keeps no prompt or answer: what the I/O thread takes from one side
-//! it passes to the other. It enforces what does not depend on Slyyd: the
-//! grant (server.rs) and whose run it is.
+//! Haven keeps no prompt, answer or tool result: what the I/O thread takes
+//! from one side it passes to the other. It enforces what does not depend on
+//! Slyyd: the grant (server.rs), whose run it is, and that an app is only
+//! asked for tools it listed in that run.
 
 use crate::link::{answer_error, unavailable, Inner, Kind, Link, Out, WeakWriter, CALL_TIMEOUT};
 use crate::state::Writer;
 use haven_core::assist::{self, Progress};
 use haven_core::json::Value;
-use haven_core::proto::{self, error_code as code, notification, LinkStatusState as LS};
+use haven_core::proto::{
+    self, error_code as code, notification, server_request, LinkStatusState as LS,
+};
 use haven_core::racp::{self, method as rm};
 use haven_core::rpc::{self, RpcError};
 use std::sync::Arc;
@@ -19,6 +22,7 @@ use std::time::Instant;
 /// The request a run is waiting for.
 pub enum Step {
     Session,
+    Tools,
     Turn,
 }
 
@@ -31,11 +35,15 @@ pub struct Run {
     id: Option<Value>,
     /// What the run was asked, until it is sent.
     ask: Option<proto::AssistRunParams>,
+    /// The tools the app listed, by name.
+    tools: Vec<String>,
     session: Option<String>,
     run_id: Option<String>,
-    /// Being cancelled.
+    /// Being cancelled: the app is asked for nothing more.
     stopped: bool,
     progress: Progress,
+    /// Open `app_tools/call`s: the id the app has, and Slyyd's.
+    calls: Vec<(String, Value)>,
 }
 
 impl Run {
@@ -114,8 +122,19 @@ impl Inner {
             (Step::Session, Ok(r)) => match (id_of(r, "session"), &run.ask) {
                 (Some(ses), Some(ask)) => {
                     run.session = Some(ses.clone());
-                    Ok(turn(ses, ask))
+                    match ask.tools.as_deref() {
+                        Some(tools) if !tools.is_empty() => Ok((
+                            rm::TOOLS_ADVERTISE,
+                            assist::advertise(&ses, tools),
+                            Step::Tools,
+                        )),
+                        _ => Ok(turn(ses, ask)),
+                    }
                 }
+                _ => Err(bad()),
+            },
+            (Step::Tools, Ok(_)) => match (run.session.clone(), &run.ask) {
+                (Some(ses), Some(ask)) => Ok(turn(ses, ask)),
                 _ => Err(bad()),
             },
         };
@@ -161,6 +180,40 @@ impl Inner {
             .position(|r| r.session.is_some() && r.session.as_deref() == session)
     }
 
+    /// `tool/execute`: ask the app, if it is there and listed the tool. A
+    /// refusal is a failed tool, so the agent can go on without it.
+    pub fn tool_execute(&mut self, id: Value, p: &Value, out: &mut Out) {
+        let get = |k: &str| p.get(k).and_then(Value::as_str);
+        let name = get("toolName").unwrap_or_default();
+        let to = self.run_of(get("sessionId")).and_then(|i| {
+            let r = &self.runs[i];
+            let run_id = r.run_id.as_deref().or(get("turnId"))?.to_string();
+            let ask = !r.stopped && !r.progress.over && r.tools.iter().any(|t| t == name);
+            Some((i, run_id, r.w.upgrade().filter(|_| ask)?))
+        });
+        let Some((i, run_id, w)) = to else {
+            let failed = assist::tool_text("TOOL_FAILED: the app does not offer this tool", true);
+            self.queue.push(rpc::result(id, failed));
+            return;
+        };
+        self.next_id += 1;
+        let ask = format!("t{}", self.next_id);
+        let empty = Value::Obj(Vec::new());
+        let args = p.get("args").filter(|a| matches!(a, Value::Obj(_)));
+        let params = Value::obj([
+            ("run_id", Value::Str(run_id)),
+            ("name", Value::str(name)),
+            ("arguments", args.cloned().unwrap_or(empty)),
+        ]);
+        let msg = rpc::request_with(
+            Value::str(ask.as_str()),
+            server_request::APP_TOOLS_CALL,
+            params,
+        );
+        out.push((w, msg));
+        self.runs[i].calls.push((ask, id));
+    }
+
     /// Stop every run `pick` chooses. The ones Slyyd has not named yet are
     /// cancelled when it does.
     fn stop(&mut self, salt: &str, forget: bool, pick: impl Fn(&Run) -> bool) -> bool {
@@ -204,6 +257,12 @@ fn turn(session: String, ask: &proto::AssistRunParams) -> Next {
 }
 
 impl Link {
+    /// Whether the connected Slyyd serves app runs.
+    pub fn serves_runs(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.state == LS::Connected && g.serves_runs
+    }
+
     /// `assist/run`, `size` bytes long on the wire. `Ok` means the I/O thread
     /// answers request `id` on `w`.
     pub fn run_agent(
@@ -236,6 +295,7 @@ impl Link {
         g.next_id += 1;
         let key = g.next_id;
         let params = assist::session(&ask.agent, app);
+        let tools = ask.tools.iter().flatten().map(|t| t.name.clone()).collect();
         g.runs.push(Run {
             key,
             conn,
@@ -243,10 +303,12 @@ impl Link {
             app: app.to_string(),
             id: Some(id),
             ask: Some(ask),
+            tools,
             session: None,
             run_id: None,
             stopped: false,
             progress: Progress::default(),
+            calls: Vec::new(),
         });
         g.step(&self.salt, key, rm::SESSION_CREATE, params, Step::Session);
         drop(g);
@@ -274,6 +336,28 @@ impl Link {
         drop(g);
         self.wake();
         None
+    }
+
+    /// An app's response to `app_tools/call`. One nobody waits for (any more)
+    /// is dropped (hub spec 003, T2).
+    pub fn app_answer(&self, conn: u64, response: &Value) {
+        let Some(id) = response.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let mut g = self.inner.lock().unwrap();
+        let call = g.runs.iter_mut().filter(|r| r.conn == conn).find_map(|r| {
+            let i = r.calls.iter().position(|c| c.0 == id)?;
+            Some(r.calls.remove(i).1)
+        });
+        let Some(racp_id) = call else { return };
+        let mut msg = rpc::result(racp_id.clone(), assist::tool_result(response));
+        if msg.len() > g.max_frame {
+            let failed = assist::tool_text("TOOL_FAILED: the result is too large", true);
+            msg = rpc::result(racp_id, failed);
+        }
+        g.queue.push(msg);
+        drop(g);
+        self.wake();
     }
 
     /// An app connection closed: cancel its runs (hub spec 003, H3).

@@ -6,7 +6,7 @@ use std::io::{self, BufRead, Write};
 
 /// Protocol name and major version. Minor additions keep the major.
 pub const PROTOCOL: &str = "haven.v1";
-/// With `assist/*` (hub ADR 0008).
+/// With `assist/*` and `app_tools/call` (hub ADR 0008).
 pub const PROTOCOL_MINOR: &str = "haven.v1.1";
 /// Largest accepted message (requests carry chat history and attachments).
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
@@ -46,8 +46,19 @@ impl RpcError {
 
 /// Parse one message. On failure returns the error response to send back.
 pub fn parse_request(line: &str) -> Result<Request, (Value, RpcError)> {
-    let mut v =
-        json::parse(line).map_err(|e| (Value::Null, RpcError::new(code::PARSE_ERROR, e.msg)))?;
+    parse_value(line).and_then(request_of)
+}
+
+pub fn parse_value(line: &str) -> Result<Value, (Value, RpcError)> {
+    json::parse(line).map_err(|e| (Value::Null, RpcError::new(code::PARSE_ERROR, e.msg)))
+}
+
+/// A response to a request Haven sent (haven.v1.1 `app_tools/call`).
+pub fn is_response(v: &Value) -> bool {
+    v.get("method").is_none() && (v.get("result").is_some() || v.get("error").is_some())
+}
+
+pub fn request_of(mut v: Value) -> Result<Request, (Value, RpcError)> {
     let id = match v.get("id") {
         None => None,
         Some(id @ (Value::Str(_) | Value::Num(_) | Value::Dec(_) | Value::Null)) => {
@@ -86,9 +97,13 @@ pub fn parse_request(line: &str) -> Result<Request, (Value, RpcError)> {
 }
 
 pub fn request(id: i64, method: &str, params: Value) -> String {
+    request_with(Value::Num(id as f64), method, params)
+}
+
+pub fn request_with(id: Value, method: &str, params: Value) -> String {
     Value::obj([
         ("jsonrpc", Value::str("2.0")),
-        ("id", Value::Num(id as f64)),
+        ("id", id),
         ("method", Value::str(method)),
         ("params", params),
     ])
@@ -224,6 +239,15 @@ mod tests {
                 .code,
             code::INVALID_PARAMS
         );
+    }
+
+    #[test]
+    fn a_response_is_not_a_request() {
+        let is = |s: &str| is_response(&parse_value(s).unwrap());
+        assert!(is(r#"{"jsonrpc":"2.0","id":"t1","result":{}}"#));
+        assert!(is(r#"{"jsonrpc":"2.0","id":"t1","error":{"code":1}}"#));
+        assert!(!is(r#"{"jsonrpc":"2.0","id":1,"method":"x","result":{}}"#));
+        assert!(!is(r#"{"jsonrpc":"2.0","id":1}"#));
     }
 
     #[test]
