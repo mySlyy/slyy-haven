@@ -49,8 +49,8 @@ only secret is its own device credential".
 
 Error codes: `-32001` PROTOCOL_MISMATCH, `-32002` NOT_INITIALIZED, `-32003` GRANT_DENIED,
 `-32004` FORBIDDEN, `-32006` PROVIDER_ERROR, `-32007` SLYYD_UNAVAILABLE (`data.configured`),
-`-32008` PAIRING_REJECTED; `-32005` BUDGET_EXCEEDED is reserved and not sent yet. Bad params:
-`-32602`, message names the field.
+`-32008` PAIRING_REJECTED, `-32005` BUDGET_EXCEEDED (Slyyd's token budget for this device is used up;
+not retriable). Bad params: `-32602`, message names the field.
 
 ## Phase 3: link to Slyyd (hub ADR 0005, spec 001)
 
@@ -179,11 +179,19 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 ## Install (macOS)
 
-User guide: [`docs/install_macos.md`](docs/install_macos.md). Short: download the `havend-macos-arm64` artifact, check the signature, `./havend install`, then `haven pair '<code>'`. Apps' requests are approved with `haven grants approve <id>`.
+User guide: [`docs/install_macos.md`](docs/install_macos.md). Short: download the release's zip, check the signature, `./havend install`, then `haven pair '<code>'`. Apps' requests are approved with `haven grants approve <id>`.
 
 `havend install` (`crates/havend/src/install.rs`) copies the binary to `~/Library/Application Support/Slyy Haven/bin/havend`, writes `~/Library/LaunchAgents/ai.slyy.havend.plist` (absolute path, `RunAtLoad`, restart on crash, stderr to `~/Library/Logs/Slyy Haven/havend.log`) and loads it with `launchctl bootstrap gui/<uid>`. Debug builds refuse to install. `havend uninstall` reverses it; state and Keychain token stay.
 
 **launchd owns the socket** (`Sockets` in the plist, mode 0600; `server::listener` takes it with `launch_activate_socket`). macOS guards writes in the app-group container: a launchd-started `havend` that bound the socket itself blocked 3–18 s in `unlink` on the stale socket file. With socket activation, install-to-answer is ~0.4 s, apps can connect while `havend` restarts, and the CLI accepts uid 0 (launchd) as the socket's peer besides its own uid.
+
+## Release
+
+1. Set the version in `Cargo.toml`, let the `macos` CI job of that commit finish, and download its artifact `havend-macos-arm64`.
+2. Check the signature (step 2 of the user guide) and run `spctl -a -vvv -t install ./havend` on a Mac: `accepted`, `source=Notarized Developer ID`.
+3. Publish that file, not a new build: `havend-<version>-macos-arm64.zip` and its `shasum -a 256` file on a GitHub release at that commit. A candidate is a pre-release tagged `v<version>-rc.<n>`.
+
+Slyyd must know the apps that may start an agent: `--agent-app mailr=team:W5FXZ96W6V/ai.slyy.mailr`. Otherwise `assist/run` answers `GRANT_DENIED` although the app has its grant in Haven.
 
 ## Release signing (macOS)
 

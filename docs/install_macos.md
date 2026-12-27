@@ -6,7 +6,16 @@ Needs macOS 13+, Apple silicon (arm64 build only for now).
 
 ## 1. Get it
 
-Until release v0.1.0 is published: the CI artifact of the latest green `main` run.
+From the [releases](https://github.com/mySlyy/slyy-haven/releases); candidates are marked as pre-release (`v0.2.0-rc.1`).
+
+```sh
+tag=v0.2.0-rc.1
+gh release download "$tag" -R mySlyy/slyy-haven -p 'havend-*-macos-arm64.zip*'
+shasum -a 256 -c havend-*-macos-arm64.zip.sha256
+ditto -x -k havend-*-macos-arm64.zip .      # -> ./havend
+```
+
+A build that is not released: the CI artifact of the latest green `main` run.
 
 ```sh
 id=$(gh run list -R mySlyy/slyy-haven -w ci -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
@@ -44,11 +53,15 @@ alias haven="$HOME/Library/Application Support/Slyy Haven/bin/havend"
 
 ## 4. Activate
 
+Before you start: the Mac must reach the DART's address, and macOS must trust the DART's certificate. Haven has no switch to skip that check.
+
 ```sh
 haven status                        # "running; …"
 haven pair '<pairing code>'         # from your Slyy desktop / DART (QR text)
 haven doctor                        # pairing, link state, token present (never its value)
 ```
+
+`haven doctor` ends with `link: connected`. The pairing code works once, for at most 10 minutes.
 
 ## 5. Approve apps
 
@@ -59,6 +72,8 @@ haven grants list                   # pending requests + apps with access
 haven grants approve r1             # or: haven grants deny r1 (24 h cooldown)
 haven grants revoke 'team:W5FXZ96W6V/ai.slyy.mailr'
 ```
+
+An app that asks for `agent` (Mailr's assistant) wants to start runs in your DART: while a run lasts, the agent can read what the app offers it, for Mailr the open mail and a search in the mailbox. It cannot send mail; a reply or an appointment is a proposal you accept in the app. Revoking the grant ends its runs at once.
 
 Trust the app key, not the name: `team:<TeamID>/<bundle id>` is a verified signature; the name is the app's own claim. A release `havend` admits only apps signed by the Slyy Team ID, so unsigned apps never get as far as a request.
 
@@ -79,6 +94,11 @@ State (`~/Library/Application Support/Slyy Haven`: grants, pairing; no secrets),
 | `haven status`: not running | `launchctl print gui/$(id -u)/ai.slyy.havend` (state, last exit code); the log |
 | `install` says "does not answer" | the log; `launchctl print gui/$(id -u)/ai.slyy.havend` (`last exit code`) |
 | CLI says the socket belongs to another user | `HAVEN_SOCKET` set in your shell points elsewhere; unset it (launchd itself shows as uid 0 and is accepted) |
+| `haven pair` fails with a TLS error | the address in the code, the way there (VPN), and that macOS trusts the DART's certificate: Safari must open `https://<address>/` without a certificate warning |
+| `link: connecting` for more than half a minute | the DART is off or not reachable; Haven keeps trying, at least every 30 s |
+| `link: repair_needed` | the DART's key is not one of the two in the pairing. Ask whoever runs the DART; if the change was planned, pair again |
+| `link: revoked` | this device was removed at the DART; pair again |
+| Mailr's assistant says access was denied, but `haven grants list` shows its grant | the DART does not list Mailr's app key for agents |
 | An app sees "Haven not installed" | the app's Team ID / app group must match `W5FXZ96W6V.ai.slyy` |
 
 ## Security notes
