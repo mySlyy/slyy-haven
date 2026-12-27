@@ -153,7 +153,7 @@ pub fn parse_time(s: &str) -> Option<i64> {
     }
     let off = match &s[i..] {
         "Z" | "z" => 0,
-        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) && &o[3..4] == ":" => {
+        o if o.len() == 6 && matches!(b[i], b'+' | b'-') && b[i + 3] == b':' => {
             let m = num(i + 1..i + 3)? * 60 + num(i + 4..i + 6)?;
             if o.starts_with('-') {
                 -m
@@ -365,6 +365,20 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_time_with_other_characters_is_refused() {
+        // The offset has the right length in bytes, but not one byte per character.
+        for s in [
+            "+\u{e9}\u{e9}0",
+            "+0\u{e9}:0",
+            "-\u{20ac}:0",
+            "+00:\u{e9}",
+            "+\u{1f600}0",
+        ] {
+            assert_eq!(parse_time(&format!("2026-12-04T10:00:00{s}")), None, "{s}");
+        }
     }
 
     #[test]
