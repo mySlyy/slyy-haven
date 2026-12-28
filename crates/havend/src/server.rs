@@ -624,13 +624,15 @@ fn open_app() {
     if cfg!(debug_assertions) || std::env::var_os("HAVEN_SOCKET").is_some() {
         return;
     }
-    // Not waited for here, so the app gets its answer at once; the next call
-    // takes the finished process off the table.
-    let pid = crate::exec::spawn(c"/usr/bin/open", &["-b", crate::paths::APP]).unwrap_or(0);
-    let last = LAST.swap(pid, Ordering::Relaxed);
-    if last > 0 {
-        unsafe { libc::waitpid(last, std::ptr::null_mut(), libc::WNOHANG) };
+    // Not waited for here, so the app gets its answer at once. One `open` at a
+    // time: while it runs, the window it brings up will show this request too.
+    // The caller holds the state lock, so nobody else is in here.
+    let last = LAST.load(Ordering::Relaxed);
+    if last > 0 && unsafe { libc::waitpid(last, std::ptr::null_mut(), libc::WNOHANG) } == 0 {
+        return;
     }
+    let pid = crate::exec::spawn(c"/usr/bin/open", &["-b", crate::paths::APP]).unwrap_or(0);
+    LAST.store(pid, Ordering::Relaxed);
 }
 
 fn grants_list(s: &Session, st: &Shared) -> Value {
