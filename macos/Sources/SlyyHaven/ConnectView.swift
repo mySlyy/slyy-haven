@@ -70,7 +70,7 @@ struct ConnectView: View {
     private var input: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField("Pairing code", text: $pasted, axis: .vertical)
-                .lineLimit(4, reservesSpace: true)
+                .lineLimit(1...4)
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospaced())
                 .autocorrectionDisabled()

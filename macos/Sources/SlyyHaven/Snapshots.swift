@@ -70,7 +70,7 @@ enum Snapshots {
     }
 
     private static func save(_ view: some View, _ name: String, haven: Haven? = nil) throws {
-        try write(view.environmentObject(haven ?? Haven()), name, to: URL(fileURLWithPath: CommandLine.arguments[1]))
+        try write(view.fillsWindow().environmentObject(haven ?? Haven()), name, to: URL(fileURLWithPath: CommandLine.arguments[1]))
     }
 }
 

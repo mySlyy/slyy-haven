@@ -10,7 +10,7 @@ struct ContentView: View {
 
     var body: some View {
         screen
-            .frame(minWidth: Self.width, maxWidth: .infinity, minHeight: Self.height, maxHeight: .infinity)
+            .fillsWindow()
             .tint(Color(red: 0x2B / 255, green: 0x3B / 255, blue: 1))
             .task { await keepFresh() }
             // An app's request brings Haven to the front: show it at once.
@@ -89,6 +89,13 @@ struct ContentView: View {
             }
             try? await Task.sleep(for: .seconds(3))
         }
+    }
+}
+
+extension View {
+    /// Takes the whole window, which never gets smaller than the first screen.
+    func fillsWindow() -> some View {
+        frame(minWidth: ContentView.width, maxWidth: .infinity, minHeight: ContentView.height, maxHeight: .infinity)
     }
 }
 
