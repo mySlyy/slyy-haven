@@ -1,0 +1,167 @@
+import HavenSetup
+import SwiftUI
+
+/// Pairing: paste the code, see which server it is for, connect.
+struct ConnectView: View {
+    /// Set when the Mac already has a server and the user may go back.
+    let cancel: (() -> Void)?
+    let done: () -> Void
+
+    @EnvironmentObject private var haven: Haven
+    @State var pasted = ""
+    @State var problem: PairingProblem?
+    @State private var isConnecting = false
+
+    private var code: PairingCode? { PairingCode(pasted) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Connect to your Slyy server")
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            if code == nil {
+                Text("Ask the person who runs your Slyy server for a pairing code. It is a short block of text that works once and only for a few minutes.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            Group {
+                if let code { summary(code) } else { input }
+            }
+            .padding(.top, 20)
+            if let message = problemText {
+                Label { Text(message).fixedSize(horizontal: false, vertical: true) } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .padding(.top, 16)
+                if problem == .unreachable {
+                    LocalNetworkHint()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
+                if problem != nil {
+                    Button("Copy Details") { haven.copyDetails() }
+                        .buttonStyle(.link)
+                        .padding(.top, 8)
+                }
+            }
+            Spacer(minLength: 20)
+            HStack(spacing: 12) {
+                if isConnecting {
+                    ProgressView().controlSize(.small)
+                    Text("Connecting…").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let cancel {
+                    Button("Cancel", action: cancel)
+                        .keyboardShortcut(.cancelAction)
+                }
+                Button("Connect", action: connect)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(code == nil || isExpired || problem?.needsNewCode == true)
+            }
+            .controlSize(.large)
+        }
+        .disabled(isConnecting)
+        .padding(32)
+        .onChange(of: pasted) { _ in problem = nil }
+    }
+
+    private var input: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("Pairing code", text: $pasted, axis: .vertical)
+                .lineLimit(4, reservesSpace: true)
+                .textFieldStyle(.roundedBorder)
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+            PasteButton(payloadType: String.self) { texts in
+                Task { @MainActor in pasted = texts.first ?? "" }
+            }
+        }
+    }
+
+    /// Stands in for the code once it is complete, so the secret itself is no
+    /// longer on the screen.
+    private func summary(_ code: PairingCode) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            GroupBox {
+                VStack(spacing: 8) {
+                    row("Server", code.host)
+                    Divider()
+                    row("Valid until", code.expires.formatted(
+                        date: Calendar.current.isDateInToday(code.expires) ? .omitted : .abbreviated, time: .shortened))
+                }
+                .padding(6)
+            }
+            Text("Only connect to a server you know.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Button("Use Another Code") { pasted = "" }
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            Spacer(minLength: 12)
+            Text(verbatim: value).textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var isExpired: Bool { code.map { $0.expires <= Date() } ?? false }
+
+    private var problemText: LocalizedStringKey? {
+        if isExpired { return PairingProblem.expired.text(host: "") }
+        if let problem { return problem.text(host: code?.host ?? "") }
+        return code == nil && !pasted.isEmpty ? PairingProblem.notACode.text(host: "") : nil
+    }
+
+    private func connect() {
+        guard let code else { return }
+        isConnecting = true
+        problem = nil
+        Task {
+            do {
+                try await haven.model.connect(with: code)
+                done()
+            } catch {
+                problem = error as? PairingProblem ?? .other
+            }
+            isConnecting = false
+        }
+    }
+}
+
+private extension PairingProblem {
+    /// The code is used up or was never good: trying it again cannot help.
+    var needsNewCode: Bool {
+        switch self {
+        case .expired, .refused, .notAllowed, .notACode, .wrongServer, .keychain: true
+        case .unreachable, .untrusted, .other: false
+        }
+    }
+
+    func text(host: String) -> LocalizedStringKey {
+        switch self {
+        case .expired:
+            "This pairing code has expired. Ask for a new one."
+        case .refused:
+            "The server did not accept this code. A code works only once and only for a few minutes. Ask for a new one."
+        case .notAllowed:
+            "This code does not let Haven use the server. Ask for a pairing code for Slyy Haven."
+        case .notACode:
+            "This is not a complete pairing code. Copy the whole text you received, including the curly brackets at the beginning and the end."
+        case .unreachable:
+            "Haven cannot reach \(host). Check your internet connection. If you normally need a VPN or your company network for the server, connect to that first."
+        case .untrusted:
+            "This Mac cannot confirm that \(host) is genuine, so Haven did not connect. Send the details to the person who runs the server."
+        case .wrongServer:
+            "\(host) is not the server this code was made for, so Haven did not connect. Tell the person who runs the server."
+        case .keychain:
+            "Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code."
+        case .other:
+            "Haven could not connect. Try again. If it keeps failing, send the details to the person who runs the server."
+        }
+    }
+}
