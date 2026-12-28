@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     static let width: CGFloat = 480
-    static let height: CGFloat = 460
+    static let height: CGFloat = 420
 
     @EnvironmentObject private var haven: Haven
     @State private var isChangingServer = false
@@ -69,7 +69,7 @@ struct ContentView: View {
             }
         } else if status.link == .repairNeeded {
             Message("Your server has changed", symbol: "exclamationmark.shield",
-                    text: "\(status.host ?? "") does not identify itself as the server you connected to. For your safety, Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code.") {
+                    text: "\(status.host ?? "") does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code.") {
                 Button("Connect Again") { isChangingServer = true }
                     .keyboardShortcut(.defaultAction)
             }
@@ -104,7 +104,7 @@ extension View {
 struct LocalNetworkHint: View {
     var body: some View {
         if #available(macOS 15, *) {
-            Text("If the server is in the same network as this Mac, Slyy Haven must be turned on in System Settings under Privacy & Security, Local Network.")
+            Text("Is the server in your own network? Then turn on Slyy Haven in System Settings under Privacy & Security, Local Network.")
         }
     }
 }
@@ -138,7 +138,6 @@ struct Message<Actions: View>: View {
                         .frame(width: 80, height: 80)
                 }
             }
-            .frame(height: 80)
             .accessibilityHidden(true)
             Text(title)
                 .font(.title2.weight(.semibold))
@@ -154,7 +153,7 @@ struct Message<Actions: View>: View {
                 .controlSize(.large)
         }
         .multilineTextAlignment(.center)
-        .padding(32)
+        .padding(28)
     }
 }
 

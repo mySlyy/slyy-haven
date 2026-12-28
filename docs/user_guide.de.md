@@ -23,6 +23,8 @@ Zeigt Haven **Verbunden**, sind Sie fertig. Sie können das Fenster schließen: 
 
 Möchte eine App zum ersten Mal KI nutzen, öffnet sich Slyy Haven und fragt Sie. Klicken Sie auf **Erlauben** oder **Nicht erlauben**.
 
+Eine erlaubte App kann das, woran Sie arbeiten, an Ihren Slyy-Server senden. Fragt sie auch nach dem Assistenten, kann dieser für Ihre Aufgaben Inhalte in der App suchen und lesen. Der Server antwortet mit dem KI-Dienst, den die Person ausgewählt hat, die ihn betreut. Fragen Sie dort nach, wenn Sie wissen möchten, welcher das ist. Haven leitet die Inhalte weiter und speichert sie nicht.
+
 Möchten Sie das später ändern, öffnen Sie Slyy Haven:
 
 - **Entfernen** nimmt einer App die Erlaubnis sofort.

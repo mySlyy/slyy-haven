@@ -14,40 +14,33 @@ struct RequestView: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer()
-            AppIcon(app: request.app, size: 80)
+            AppIcon(app: request.app, size: 64)
             Text("Allow “\(request.app.displayName)” to use your Slyy server?")
                 .font(.title2.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 12)
-            Text("The app can then:")
+            identity
+                .font(.callout)
                 .foregroundStyle(.secondary)
-                .padding(.top, 12)
-            VStack(alignment: .leading, spacing: 8) {
+                .help(Text(verbatim: request.app.key))
+                .padding(.top, 4)
+            VStack(alignment: .leading, spacing: 10) {
                 if !request.app.access.classes.isEmpty {
-                    Label("send what you are working on to \(host) for an AI answer", systemImage: "arrow.up.circle")
+                    fact("It can send what you are working on to \(host) to get AI answers.", symbol: "arrow.up.circle")
                 }
                 if request.app.access.agent {
-                    Label("let an assistant on the server work with this app’s content", systemImage: "wand.and.rays")
+                    fact("The assistant on the server can search and read content in this app to do your tasks.", symbol: "magnifyingglass")
                 }
+                fact("The server uses the AI service chosen by the person who runs it.", symbol: "server.rack")
             }
-            .labelStyle(.titleAndIcon)
             .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 8)
+            .padding(.top, 20)
             Text("You can change your decision in Slyy Haven at any time.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
-                .padding(.top, 12)
-            Group {
-                if let id = request.app.bundleID {
-                    Text("Verified Slyy app (\(id))")
-                } else {
-                    Text("Not a verified app (\(request.app.key))")
-                }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.top, 8)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 16)
             Spacer()
             // Neither is the default: Return must not grant access by accident.
             HStack(spacing: 12) {
@@ -60,7 +53,25 @@ struct RequestView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 380)
-        .padding(32)
+        .padding(28)
+    }
+
+    @ViewBuilder private var identity: some View {
+        if request.app.bundleID != nil {
+            Label("Verified Slyy app", systemImage: "checkmark.seal")
+        } else {
+            Text("Not a verified app (\(request.app.key))")
+        }
+    }
+
+    private func fact(_ text: LocalizedStringKey, symbol: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func answer(allow: Bool) {
@@ -78,10 +89,19 @@ struct AppIcon: View {
     let size: CGFloat
 
     var body: some View {
-        Image(nsImage: app.location.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .application))
+        Image(nsImage: icon)
             .resizable()
             .frame(width: size, height: size)
             .accessibilityHidden(true)
+    }
+
+    /// The generic app icon if the app is no longer on this Mac.
+    private var icon: NSImage {
+        let icon = app.location.map { NSWorkspace.shared.icon(forFile: $0.path) }
+            ?? NSWorkspace.shared.icon(for: .applicationBundle)
+        // 32 points unless told otherwise, which is blurred when enlarged.
+        icon.size = NSSize(width: size, height: size)
+        return icon
     }
 }
 

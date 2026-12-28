@@ -13,6 +13,8 @@ enum Snapshots {
     private static let request = #"{"request_id":"r1","app":"team:T/ai.slyy.mailr","name":"Mailr","ask":{"classes":["flash"],"agent":true}}"#
     private static let apps = #"{"app":"team:T/ai.slyy.mailr","name":"Mailr","classes":["flash"],"agent":true},"#
         + #"{"app":"team:T/ai.slyy.writer","name":"Writer","classes":[],"agent":false}"#
+    /// Allowed once, then removed from the Mac.
+    private static let removedApp = #"{"app":"team:T/ai.slyy.removed","name":"Removed App","classes":["flash"],"agent":false}"#
 
     static func main() async throws {
         try await save(.moveToApplications, "01-move-to-applications", folder: "Downloads")
@@ -33,6 +35,7 @@ enum Snapshots {
         try await save(link: "repair_needed", "14-server-changed")
         try await save(.setUpFailed, "15-could-not-start")
         try await save(.turnedOff, "16-turned-off")
+        try await save(link: "connected", apps: removedApp, "17-app-not-on-this-mac")
     }
 
     private static func code(expires: String) -> String {
@@ -70,17 +73,24 @@ enum Snapshots {
     }
 
     private static func save(_ view: some View, _ name: String, haven: Haven? = nil) throws {
-        try write(view.fillsWindow().environmentObject(haven ?? Haven()), name, to: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let screen = view.environmentObject(haven ?? Haven()).environment(\.controlActiveState, .key).fillsWindow()
+        try write(screen, name, to: URL(fileURLWithPath: CommandLine.arguments[1]))
     }
 }
 
 #if os(macOS)
+/// Draws itself as the window somebody works in, without the focus of a real one.
+private final class ActiveWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
 @MainActor
 private func write(_ view: some View, _ name: String, to folder: URL) throws {
     NSApplication.shared.setActivationPolicy(.accessory)
     for (look, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
         let size = NSRect(x: 0, y: 0, width: ContentView.width, height: ContentView.height)
-        let window = NSWindow(contentRect: size, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = ActiveWindow(contentRect: size, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Slyy Haven"
         window.appearance = NSAppearance(named: look)

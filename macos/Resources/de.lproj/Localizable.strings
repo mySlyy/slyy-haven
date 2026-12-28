@@ -16,11 +16,11 @@
 
 /* Connecting */
 "Connect to your Slyy server" = "Mit Ihrem Slyy-Server verbinden";
-"Ask the person who runs your Slyy server for a pairing code. It is a short block of text that works once and only for a few minutes." = "Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen Kopplungscode. Das ist ein kurzer Textblock, der nur einmal und nur wenige Minuten gilt.";
+"Ask the person who runs your Slyy server for a pairing code. Copy the whole text and paste it here. A code works once and only for a few minutes." = "Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen Kopplungscode. Kopieren Sie den ganzen Text und setzen Sie ihn hier ein. Ein Code gilt nur einmal und nur wenige Minuten.";
+"Check that this is your server. Only connect to a server you know." = "Prüfen Sie, ob das Ihr Server ist. Verbinden Sie sich nur mit einem Server, den Sie kennen.";
 "Pairing code" = "Kopplungscode";
 "Server" = "Server";
 "Valid until" = "Gültig bis";
-"Only connect to a server you know." = "Verbinden Sie sich nur mit einem Server, den Sie kennen.";
 "Use Another Code" = "Anderen Code verwenden";
 "Connect" = "Verbinden";
 "Connecting…" = "Verbindung wird hergestellt …";
@@ -28,9 +28,9 @@
 "This pairing code has expired. Ask for a new one." = "Dieser Kopplungscode ist abgelaufen. Bitten Sie um einen neuen.";
 "The server did not accept this code. A code works only once and only for a few minutes. Ask for a new one." = "Der Server hat diesen Code nicht angenommen. Ein Code gilt nur einmal und nur wenige Minuten. Bitten Sie um einen neuen.";
 "This code does not let Haven use the server. Ask for a pairing code for Slyy Haven." = "Mit diesem Code darf Haven den Server nicht nutzen. Bitten Sie um einen Kopplungscode für Slyy Haven.";
-"This is not a complete pairing code. Copy the whole text you received, including the curly brackets at the beginning and the end." = "Dieser Kopplungscode ist nicht vollständig. Kopieren Sie den ganzen Text, den Sie erhalten haben, mit den geschweiften Klammern am Anfang und am Ende.";
-"Haven cannot reach %@. Check your internet connection. If you normally need a VPN or your company network for the server, connect to that first." = "Haven erreicht %@ nicht. Prüfen Sie Ihre Internetverbindung. Wenn Sie für den Server sonst ein VPN oder das Firmennetz brauchen, verbinden Sie sich zuerst damit.";
-"If the server is in the same network as this Mac, Slyy Haven must be turned on in System Settings under Privacy & Security, Local Network." = "Steht der Server im selben Netzwerk wie dieser Mac, muss Slyy Haven in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“ eingeschaltet sein.";
+"This is not a complete pairing code. Copy the whole text you received and paste it again." = "Dieser Kopplungscode ist nicht vollständig. Kopieren Sie den ganzen Text, den Sie erhalten haben, und setzen Sie ihn noch einmal ein.";
+"Haven cannot reach %@. Check your internet connection. If you use a VPN for work, turn it on." = "Haven erreicht %@ nicht. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
+"Is the server in your own network? Then turn on Slyy Haven in System Settings under Privacy & Security, Local Network." = "Steht der Server in Ihrem eigenen Netzwerk? Dann schalten Sie Slyy Haven in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“ ein.";
 "This Mac cannot confirm that %@ is genuine, so Haven did not connect. Send the details to the person who runs the server." = "Dieser Mac kann nicht bestätigen, dass %@ echt ist. Haven hat sich deshalb nicht verbunden. Senden Sie die Details an die Person, die den Server betreut.";
 "%@ is not the server this code was made for, so Haven did not connect. Tell the person who runs the server." = "Dieser Code wurde nicht für %@ erstellt. Haven hat sich deshalb nicht verbunden. Informieren Sie die Person, die den Server betreut.";
 "Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code." = "Haven konnte seinen Schlüssel nicht im Schlüsselbund speichern. Melden Sie sich am Mac ab und wieder an und bitten Sie um einen neuen Code.";
@@ -40,11 +40,11 @@
 "Slyy server" = "Slyy-Server";
 "Connected" = "Verbunden";
 "Change…" = "Ändern …";
-"Haven keeps trying. Check your internet connection. If you normally need a VPN or your company network for the server, connect to that first." = "Haven versucht es weiter. Prüfen Sie Ihre Internetverbindung. Wenn Sie für den Server sonst ein VPN oder das Firmennetz brauchen, verbinden Sie sich zuerst damit.";
+"Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on." = "Haven versucht es weiter. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
 "This Mac is no longer connected" = "Dieser Mac ist nicht mehr verbunden";
 "Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code." = "Ihr Slyy-Server hat diesen Mac entfernt. Um ihn wieder zu verbinden, bitten Sie die Person, die den Server betreut, um einen neuen Kopplungscode.";
 "Your server has changed" = "Ihr Server hat sich geändert";
-"%@ does not identify itself as the server you connected to. For your safety, Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code." = "%@ weist sich nicht als der Server aus, mit dem Sie sich verbunden haben. Haven hat die Verbindung zu Ihrer Sicherheit beendet. Fragen Sie die Person, die den Server betreut, ob das so gewollt ist, und bitten Sie um einen neuen Kopplungscode.";
+"%@ does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code." = "%@ weist sich nicht als der Server aus, mit dem Sie sich verbunden haben. Haven hat die Verbindung deshalb beendet. Fragen Sie die Person, die den Server betreut, ob das so gewollt ist, und bitten Sie um einen neuen Kopplungscode.";
 "Connect Again" = "Erneut verbinden";
 
 /* Apps */
@@ -55,16 +55,16 @@
 "Remove %@" = "%@ entfernen";
 "Let It Ask Again" = "Erneut fragen lassen";
 "Let %@ ask again" = "%@ erneut fragen lassen";
-"No apps yet. Open Mailr and use one of its AI features. Haven then asks you here." = "Noch keine Apps. Öffnen Sie Mailr und nutzen Sie dort eine KI-Funktion. Haven fragt Sie dann hier.";
+"No apps yet. Open Slyy Mailr and use one of its AI features. Haven then asks you here." = "Noch keine Apps. Öffnen Sie Slyy Mailr und nutzen Sie dort eine KI-Funktion. Haven fragt Sie dann hier.";
 "You can close this window. Haven keeps working in the background." = "Sie können dieses Fenster schließen. Haven arbeitet im Hintergrund weiter.";
 
 /* Permission */
 "Allow “%@” to use your Slyy server?" = "Darf „%@“ Ihren Slyy-Server nutzen?";
-"The app can then:" = "Die App kann dann:";
-"send what you are working on to %@ for an AI answer" = "das, woran Sie arbeiten, für eine KI-Antwort an %@ senden";
-"let an assistant on the server work with this app’s content" = "einen Assistenten auf dem Server mit den Inhalten dieser App arbeiten lassen";
+"It can send what you are working on to %@ to get AI answers." = "Sie kann das, woran Sie arbeiten, an %@ senden, um KI-Antworten zu erhalten.";
+"The assistant on the server can search and read content in this app to do your tasks." = "Der Assistent auf dem Server kann für Ihre Aufgaben Inhalte in dieser App suchen und lesen.";
+"The server uses the AI service chosen by the person who runs it." = "Der Server nutzt den KI-Dienst, den die Person ausgewählt hat, die ihn betreut.";
 "You can change your decision in Slyy Haven at any time." = "Sie können Ihre Entscheidung in Slyy Haven jederzeit ändern.";
-"Verified Slyy app (%@)" = "Geprüfte Slyy-App (%@)";
+"Verified Slyy app" = "Geprüfte Slyy-App";
 "Not a verified app (%@)" = "Keine geprüfte App (%@)";
 "Allow" = "Erlauben";
 "Don’t Allow" = "Nicht erlauben";

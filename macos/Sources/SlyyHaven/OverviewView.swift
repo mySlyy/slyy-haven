@@ -26,7 +26,7 @@ struct OverviewView: View {
                 }
                 if haven.model.isStruggling {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Haven keeps trying. Check your internet connection. If you normally need a VPN or your company network for the server, connect to that first.")
+                        Text("Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on.")
                         LocalNetworkHint()
                     }
                     .foregroundStyle(.secondary)
@@ -54,7 +54,7 @@ struct OverviewView: View {
                     }
                 }
                 if status.apps.isEmpty {
-                    Text("No apps yet. Open Mailr and use one of its AI features. Haven then asks you here.")
+                    Text("No apps yet. Open Slyy Mailr and use one of its AI features. Haven then asks you here.")
                         .foregroundStyle(.secondary)
                 }
             } header: {

@@ -23,6 +23,8 @@ When Haven shows **Connected**, you are done. You can close the window: Haven wo
 
 The first time an app wants to use AI, Slyy Haven opens and asks you. Click **Allow** or **Don’t Allow**.
 
+An app you allow can send what you are working on to your Slyy server. If it also asks for the assistant, the assistant can search and read content in that app to do your tasks. The server answers with the AI service that the person who runs it has chosen; ask them if you want to know which one. Haven passes the content on and does not keep it.
+
 To change your mind later, open Slyy Haven:
 
 - **Remove** takes an app's permission away at once.
