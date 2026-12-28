@@ -214,6 +214,36 @@ jobs:
           security list-keychains -d user -s $(security list-keychains -d user | tr -d '"' | grep -v "$KC")
           security delete-keychain "$KC"
 
+      # Every screen as a picture, from the real views in a copy of the app. The
+      # released Mailr and Writer are there for their icons, as on a user's Mac.
+      - name: Pictures of the screens
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apps="$RUNNER_TEMP/apps"; mkdir -p "$apps" screens
+          for release in mySlyy/slyy-mailr:v1.15.7:SlyyMailr.dmg mySlyy/Writer:v0.1.8:slyy-writer-0.1.8-mac-apple-silicon.dmg; do
+            IFS=: read -r repo tag file <<< "$release"
+            gh release download "$tag" -R "$repo" -p "$file" -D "$apps"
+            hdiutil attach "$apps/$file" -nobrowse -readonly -mountpoint "$apps/volume"
+            ditto "$apps/volume/"*.app "$apps/${repo#*/}.app"
+            hdiutil detach "$apps/volume"
+            spctl --assess --type execute -v "$apps/${repo#*/}.app"
+          done
+          register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          "$register" -f "$apps/"*.app
+          swift build --package-path macos --product SlyyHaven --scratch-path "$RUNNER_TEMP/snapshots" -Xswiftc -DSNAPSHOTS
+          copy="$RUNNER_TEMP/Slyy Haven.app"
+          ditto "$APP" "$copy"
+          cp "$(swift build --package-path macos --scratch-path "$RUNNER_TEMP/snapshots" --show-bin-path)/SlyyHaven" "$copy/Contents/MacOS/"
+          codesign --force --sign - "$copy"
+          for language in en de; do
+            mkdir -p "screens/$language"
+            "$copy/Contents/MacOS/SlyyHaven" "$PWD/screens/$language" -AppleLanguages "($language)"
+          done
+          "$register" -u "$copy" "$apps/"*.app || true
+          rm -rf "$copy" "$apps"
+
       # The disk image as a user gets it, installed into the runner's login session:
       # upgrade from the released and paired 0.1.0, server away, crash, login, repair,
       # rollback, removal by the server, new pairing, uninstall.
@@ -233,21 +263,11 @@ jobs:
           hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
           trap 'hdiutil detach "$volume" || true' EXIT
           [ "$(readlink "$volume/Applications")" = "/Applications" ]
+          [ "$(xattr -px com.apple.FinderInfo "$volume" | tr -d ' \n' | cut -c17-18)" = "04" ] || { echo "::error::the volume does not show Haven's icon"; exit 1; }
+          open "$volume"; sleep 5; screencapture -x screens/00-disk-image.png
+          osascript -e 'tell application "Finder" to close windows' || true
           scripts/lifecycle_check.sh "$volume/Slyy Haven.app" "$RUNNER_TEMP/old/havend"
 
-      # Every screen as a picture, from the real views in a copy of the app.
-      - name: Pictures of the screens
-        run: |
-          set -euo pipefail
-          swift build --package-path macos --product SlyyHaven --scratch-path "$RUNNER_TEMP/snapshots" -Xswiftc -DSNAPSHOTS
-          copy="$RUNNER_TEMP/Slyy Haven.app"
-          ditto "$APP" "$copy"
-          cp "$(swift build --package-path macos --scratch-path "$RUNNER_TEMP/snapshots" --show-bin-path)/SlyyHaven" "$copy/Contents/MacOS/"
-          codesign --force --sign - "$copy"
-          for language in en de; do
-            mkdir -p "screens/$language"
-            "$copy/Contents/MacOS/SlyyHaven" "$PWD/screens/$language" -AppleLanguages "($language)"
-          done
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
