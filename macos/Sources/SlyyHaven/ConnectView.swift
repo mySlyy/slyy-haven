@@ -115,7 +115,8 @@ struct ConnectView: View {
     private var problemText: LocalizedStringKey? {
         if isExpired { return PairingProblem.expired.text(host: "") }
         if let problem { return problem.text(host: code?.host ?? "") }
-        return code == nil && !pasted.isEmpty ? PairingProblem.notACode.text(host: "") : nil
+        guard code == nil, !pasted.isEmpty else { return nil }
+        return (PairingCode.isForNewerHaven(pasted) ? PairingProblem.newerHaven : .notACode).text(host: "")
     }
 
     private func connect() {
@@ -139,7 +140,7 @@ private extension PairingProblem {
     /// The code is used up or was never good: trying it again cannot help.
     var needsNewCode: Bool {
         switch self {
-        case .expired, .refused, .notAllowed, .notACode, .wrongServer, .keychain: true
+        case .expired, .refused, .notAllowed, .notACode, .newerHaven, .wrongServer, .keychain: true
         case .unreachable, .untrusted, .other: false
         }
     }
@@ -148,7 +149,7 @@ private extension PairingProblem {
     var hasDetails: Bool {
         switch self {
         case .unreachable, .untrusted, .wrongServer, .keychain, .other: true
-        case .expired, .refused, .notAllowed, .notACode: false
+        case .expired, .refused, .notAllowed, .notACode, .newerHaven: false
         }
     }
 
@@ -162,6 +163,8 @@ private extension PairingProblem {
             "This code does not let Haven use the server. Ask for a pairing code for Slyy Haven."
         case .notACode:
             "This is not a complete pairing code. Copy the whole text you received and paste it again."
+        case .newerHaven:
+            "This code needs a newer version of Haven. Update Haven and paste the code again."
         case .unreachable:
             "Haven cannot reach \(host). Check your internet connection. If you use a VPN for work, turn it on."
         case .untrusted:

@@ -62,6 +62,9 @@ final class HavendTests {
         #expect(try await problem("hello") == .notACode)
         #expect(try await problem(code.replacingOccurrences(of: "\"slyy\":1", with: "\"slyy\":2")) == .notACode)
         #expect(try await problem(with("https://slyy.example.com")) == .notACode)
+        #expect(try await problem("slyy_AQJeC-EAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICc2x5eS5leGFtcGxlLmNvbXs40Mw") == .expired)
+        #expect(try await problem(String(PairingCodeTests.short.dropLast())) == .notACode)
+        #expect(try await problem("slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICbm8tc3VjaC1ob3N0LmludmFsaWQrzq3a") == .unreachable)
         #expect(try await problem(with("ws://127.0.0.1:1/v1/racp/ws")) == .unreachable)
         #expect(try await problem(with("wss://no-such-host.invalid/v1/racp/ws")) == .unreachable)
     }

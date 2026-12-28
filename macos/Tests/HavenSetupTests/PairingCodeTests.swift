@@ -36,4 +36,69 @@ import Testing
     func rejectsEverythingElse(pasted: String) {
         #expect(PairingCode(pasted) == nil)
     }
+
+    /// The same strings as in `haven-core/src/link.rs`: from a server with a
+    /// next key, without one, on another port, and of a later version.
+    static let short = "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICc2x5eS5leGFtcGxlLmNvbX7brmM"
+    static let onePin = "slyy_AQHypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAXNseXkuZXhhbXBsZS5jb21pgSBn"
+    static let port = "slyy_AQLypSOA----____ABD7777___8AEPvvvv___wAQ----____ABABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICZGFydC5leGFtcGxlLmNvbTo4NDQznU7iEQ"
+    static let version2 = "slyy_AgLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICc2x5eS5leGFtcGxlLmNvbShAalA"
+
+    @Test func readsAShortCode() throws {
+        let code = try #require(PairingCode(Self.short))
+        #expect(code.host == "slyy.example.com")
+        #expect(code.expires == Date(timeIntervalSince1970: 4_070_908_800))
+        #expect(code.text == Self.short)
+        #expect(PairingCode(Self.onePin)?.host == "slyy.example.com")
+    }
+
+    /// What the user confirms is where Haven connects.
+    @Test func showsAnUnusualPort() {
+        #expect(PairingCode(Self.port)?.host == "dart.example.com:8443")
+        func json(_ port: String) -> String {
+            Self.code.replacingOccurrences(of: "example.com", with: "example.com" + port)
+        }
+        #expect(PairingCode(json(":8443"))?.host == "slyy.example.com:8443")
+        #expect(PairingCode(json(":443"))?.host == "slyy.example.com")
+    }
+
+    static let middle = short.index(short.startIndex, offsetBy: 76)
+
+    @Test(arguments: [
+        "Your code:\n\n\(short)\n\nIt is valid for 10 minutes.",
+        "The code is \(short).",
+        "`\(short)`", "<\(short)>", "\u{201E}\(short)\u{201C}",
+        "Codes start with slyy_ and look like this: \(short) Bye",
+        short[..<middle] + "\r\n" + short[middle...],
+        "  \(short[..<middle]) \n\t\(short[middle...])  \nBye",
+    ])
+    func readsAShortCodeCopiedFromAMessage(pasted: String) {
+        #expect(PairingCode(pasted)?.text == Self.short)
+    }
+
+    @Test(arguments: [
+        "slyy_", String(short.dropLast()), String(short.dropFirst()), String(short.dropLast(60)),
+        short.replacingOccurrences(of: "BAQE", with: "BAQF"),
+        "\(short[..<middle]) and \(short[middle...])",
+        String(repeating: "slyy_ ", count: 1300),
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICQS5leGFtcGxl_pTCMA",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICEyXpNw",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICYS5leGFtcGxlL3ghqzew",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICdXNlckBhLmV4YW1wbGU0ufe6",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICw6QuZXhhbXBsZS0sfiE",
+        "slyy_AQDypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9zbHl5LmV4YW1wbGUuY29teN95dw",
+        "slyy_AQPypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQFzbHl5LmV4YW1wbGUuY29tqXgiww"
+    ])
+    func rejectsADamagedShortCode(pasted: String) {
+        #expect(PairingCode(pasted) == nil)
+        #expect(!PairingCode.isForNewerHaven(pasted))
+    }
+
+    @Test func tellsALaterVersionFromADamagedCode() {
+        #expect(PairingCode(Self.version2) == nil)
+        #expect(PairingCode.isForNewerHaven("Your code: \(Self.version2)"))
+        #expect(!PairingCode.isForNewerHaven(String(Self.version2.dropLast())))
+        #expect(!PairingCode.isForNewerHaven(Self.short))
+        #expect(!PairingCode.isForNewerHaven(Self.code))
+    }
 }

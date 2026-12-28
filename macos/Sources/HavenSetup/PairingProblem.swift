@@ -8,6 +8,8 @@ package enum PairingProblem: Error, Equatable, Sendable {
     /// The code does not allow what Haven needs.
     case notAllowed
     case notACode
+    /// A complete code of a version that this Haven cannot read.
+    case newerHaven
     case unreachable
     /// macOS does not trust the server's certificate.
     case untrusted
