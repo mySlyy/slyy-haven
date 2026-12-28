@@ -4,3 +4,8 @@
 /fuzz/artifacts
 .DS_Store
 /.hub/
+/dist
+/screens
+/bare
+/macos/.build
+/macos/.swiftpm
