@@ -22,8 +22,11 @@ package enum PairingProblem: Error, Equatable, Sendable {
         func has(_ text: String) -> Bool { message.contains(text) }
         self = if has("pairing code expired") {
             .expired
-        } else if has("refused the pairing code") {
+        } else if has("refused the pairing code (HTTP 401)") || has("PAIRING_FAILED") {
             .refused
+        } else if has("refused the pairing code") {
+            // Too many devices or attempts at the moment: the code is still good.
+            .other
         } else if has("did not grant a controller") {
             .notAllowed
         } else if has("matches neither pin") {

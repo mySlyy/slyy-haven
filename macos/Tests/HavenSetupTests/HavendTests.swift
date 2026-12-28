@@ -72,6 +72,9 @@ final class HavendTests {
     /// those in `link.rs`, `net.rs` and `server.rs`.
     @Test(arguments: [
         ("Slyyd refused the pairing code (HTTP 401)", PairingProblem.refused),
+        ("PAIRING_FAILED: the pairing code is unknown or already used", .refused),
+        ("Slyyd refused the pairing code (HTTP 429)", .other),
+        ("Slyyd refused the pairing code (HTTP 503)", .other),
         ("Slyyd did not grant a controller device token", .notAllowed),
         ("Slyyd's key matches neither pin in the pairing code", .wrongServer),
         ("keystore: User interaction is not allowed.", .keychain),
