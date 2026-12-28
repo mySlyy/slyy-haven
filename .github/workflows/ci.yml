@@ -215,7 +215,8 @@ jobs:
           security delete-keychain "$KC"
 
       # The disk image as a user gets it, installed into the runner's login session:
-      # upgrade from the released 0.1.0, crash, login, repair, rollback, uninstall.
+      # upgrade from the released and paired 0.1.0, server away, crash, login, repair,
+      # rollback, removal by the server, new pairing, uninstall.
       # Never on the self-hosted Mac, where somebody's own Haven may be installed.
       - name: Lifecycle check
         if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
