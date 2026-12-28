@@ -141,4 +141,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     server = Slyyd(int(sys.argv[1]), pathlib.Path(sys.argv[2]))
     signal.signal(signal.SIGUSR1, server.remove_devices)
+    server.log.write("ready\n")
     server.serve_forever()

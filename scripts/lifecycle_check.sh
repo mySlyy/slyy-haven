@@ -27,7 +27,14 @@ expect() { [ "$2" = "$3" ] || fail "$1: expected '$2', got '$3'"; }
 port=8765
 slyyd="$(mktemp -d)"
 code='{"slyy":1,"url":"ws://127.0.0.1:'$port'/v1/racp/ws","token":"ppt1.for-the-lifecycle-check","exp":"2099-01-01T00:00:00.000Z"}'
-start_slyyd() { python3 "$(dirname "$0")/stand_in_slyyd.py" "$port" "$slyyd" 2>>"$slyyd/errors" & server=$!; }
+touch "$slyyd/log"
+start_slyyd() {
+  local before; before="$(seen ready)"
+  python3 "$(dirname "$0")/stand_in_slyyd.py" "$port" "$slyyd" 2>>"$slyyd/errors" & server=$!
+  for _ in $(seq 60); do [ "$(seen ready)" -gt "$before" ] && return; sleep 0.5; done
+  cat "$slyyd/errors"
+  fail "the stand-in server does not start"
+}
 stop_slyyd() { kill "$server"; wait "$server" 2>/dev/null || true; }
 trap 'kill "$server" 2>/dev/null || true' EXIT
 link() { "$havend" status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"]["state"])'; }
