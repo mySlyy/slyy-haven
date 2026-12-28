@@ -59,7 +59,8 @@ Haven talks only to Slyyd, never to `pi` directly.
 | Slyy Desktop (gateway build) | Agent sessions and runs in the DART (`pi` via Slyyd) through Haven (hub ADR 0003); write confirms | |
 | Slyy-Mailr | `assist/*` (haven.v1.1, hub ADR 0008) with read-only app tools; `chat/stream` for one-shot calls | Holds its own mail credentials |
 | Slyy-Shot | `chat/stream` class vision (once RACP has image parts, hub spec 001) | |
-| haven CLI | Consent decisions, grants, pairing, status, install (macOS) | Same binary as the daemon, so it counts as Haven itself. The tray app was removed on 2026-12-05 |
+| haven CLI | Consent decisions, grants, pairing, status, install (macOS) | Same binary as the daemon, so it counts as Haven itself |
+| Slyy Haven app (macOS) | Setup, pairing, consent, connection state, uninstall | Runs the CLI in its bundle and never opens the socket. Runs only while its window is open; no tray (hub ADR 0009) |
 | Mobile apps | HavenKit inside each app (P3 open) | iOS allows no shared daemon |
 
 ## Functional requirements
@@ -67,7 +68,7 @@ Haven talks only to Slyyd, never to `pi` directly.
 | ID | Requirement | Status |
 | --- | --- | --- |
 | I1 | Identify every caller from the OS: same uid; audit token → code signature against the Slyy Team ID. Release builds with a Team ID admit only verified Slyy apps | Done |
-| G1 | First request creates a consent request; the user decides with Haven's CLI (`haven grants approve|deny`); `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done (CLI only) |
+| G1 | First request creates a consent request; `havend` opens the Slyy Haven app, where the user decides (or with the CLI, `haven grants approve|deny`); `GRANT_DENIED` with `retry_after` for 24 h after a denial | Done |
 | G2 | Grants per app (classes, agent); revoke takes effect on the next call; `grants.json` 0600 | Done |
 | G3 | Org policy can only narrow grants | Later |
 | H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |
@@ -108,7 +109,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 ## Install, discovery, updates
 
-- macOS: one signed, notarized `havend` (daemon + CLI); `havend install` makes it a per-user launch agent
+- macOS: a signed, notarized `Slyy Haven.app` in a disk image, with `havend` (daemon + CLI) inside; `havend install`, run by the app, makes it a per-user launch agent
   (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+; launchd owns the socket); see `docs/install_macos.md`. Which app ships it to users is still open (P15).
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14).
 - State: `~/Library/Application Support/Slyy Haven`: `grants.json`,
@@ -133,7 +134,7 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 | Measure | Target |
 | --- | --- |
-| Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `havend` alone (~0.45 MB) |
+| Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `Slyy Haven.app` with `havend` (~0.5 MB) in it; CI fails above 1.1 MB |
 | `havend` binary | CI gate 512 KB, hard maximum 550 KB (458,144 B macOS arm64 unsigned on 2026-12-05) |
 | Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates 2 MB idle, 2.3 MB in use for the heavier runner; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
@@ -162,6 +163,7 @@ scope) closed by hub ADR 0009: no tray. P17 (Linux UI) and P18 (Windows identity
 | 2026-11-30 | Hub ADR 0005: pairing, `pdt1.` token in the OS keystore (supersedes "no keystore"), SPKI pins, one Team ID |
 | 2026-12-03 | Hub ADR 0008: app assistants run in the DART (on `pi` via Slyyd, amended by ADR 0012); haven.v1.1 `assist/*`, `app_tools/call` |
 | 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions (development builds only since hub ADR 0011) |
+| 2026-12-28 | Proposed: a window app for setup, pairing and consent that runs only while it is open and carries `havend`. Keeps the reasons of hub ADR 0009 (no resident UI); needs the amendment to that ADR |
 | 2026-12-05 | Tray app removed (saves ~8.6 MB RAM, ~185 KB disk); macOS ships `havend` alone, signed + notarized, self-installing launch agent; consent via CLI. Supersedes 2026-11-28 "tray app" |
 | 2026-12-05 | `havend` memory < 2 MB idle and in use (CI gates); peer signature check runs in a short-lived child process |
 | 2026-12-05 | Hub ADR 0011: macOS only. Linux TLS, libsecret keystore, Linux peer identity and paths, systemd unit deleted; CI builds `havend` on macOS only, ubuntu keeps haven-core gates and fuzzing; contracts re-vendored at hub `8c74030` |
