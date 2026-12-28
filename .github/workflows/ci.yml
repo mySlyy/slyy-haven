@@ -226,10 +226,10 @@ jobs:
             IFS=: read -r repo tag file <<< "$release"
             gh release download "$tag" -R "$repo" -p "$file" -D "$apps"
             hdiutil attach "$apps/$file" -nobrowse -readonly -mountpoint "$apps/volume"
-            ditto "$apps/volume/"*.app "$apps/${repo#*/}.app"
+            cp -R "$apps/volume/"*.app "$apps/"
             hdiutil detach "$apps/volume"
-            spctl --assess --type execute -v "$apps/${repo#*/}.app"
           done
+          for app in "$apps/"*.app; do spctl --assess --type execute -v "$app"; done
           register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
           "$register" -f "$apps/"*.app
           swift build --package-path macos --product SlyyHaven --scratch-path "$RUNNER_TEMP/snapshots" -Xswiftc -DSNAPSHOTS
