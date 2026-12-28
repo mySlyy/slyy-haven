@@ -68,9 +68,9 @@ def icon(px: int) -> Image.Image:
 
 def main() -> None:
     chunks = b""
-    # Each size once; macOS scales the few it does not find.
-    for kind, px in [("icp4", 16), ("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256),
-                     ("ic14", 512), ("ic10", 1024)]:
+    # Each size once; macOS scales the few it does not find. No entry for 16 pixels:
+    # macOS does not read a PNG there and shows noise.
+    for kind, px in [("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic14", 512), ("ic10", 1024)]:
         png = io.BytesIO()
         icon(px).save(png, "PNG", optimize=True)
         chunks += kind.encode() + struct.pack(">I", len(png.getvalue()) + 8) + png.getvalue()
