@@ -26,6 +26,7 @@ package struct PairingCode: Equatable, Sendable {
     }
 
     private init?(json pasted: String) {
+        let pasted = Self.clean(pasted)
         guard let start = pasted.firstIndex(of: "{"), let end = pasted.lastIndex(of: "}"), start < end
         else { return nil }
         // No value in a code contains white space, so line breaks inside it
@@ -58,11 +59,22 @@ package struct PairingCode: Equatable, Sendable {
         expires = Date(timeIntervalSince1970: TimeInterval(body[2..<6].reduce(0) { $0 << 8 | UInt32($1) }))
     }
 
+    /// The text without invisible characters and without the marks of a quoted
+    /// mail. None of them is part of a code.
+    private static func clean(_ pasted: String) -> String {
+        var clean = String.UnicodeScalarView()
+        for scalar in pasted.unicodeScalars where !scalar.properties.isDefaultIgnorableCodePoint {
+            clean.append(scalar == ">" ? " " : scalar)
+        }
+        return String(clean)
+    }
+
     /// The first complete short code in the text, and its bytes without the
     /// checksum. White space inside it comes from the mail it was copied from.
     private static func short(in pasted: String) -> (text: String, body: [UInt8])? {
         let prefix = "slyy_"
-        var rest = pasted[...]
+        // Some programs make one long dash out of two hyphens.
+        var rest = clean(pasted).replacingOccurrences(of: "[\u{2013}\u{2014}]", with: "--", options: .regularExpression)[...]
         while let found = rest.range(of: prefix) {
             rest = rest[found.upperBound...]
             var code = ""

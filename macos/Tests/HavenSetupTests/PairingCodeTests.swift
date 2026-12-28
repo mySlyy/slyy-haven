@@ -20,6 +20,8 @@ import Testing
         code.replacingOccurrences(of: ",", with: ",\r\n  "),
         code.replacingOccurrences(of: "racp", with: "ra\ncp"),
         code.replacingOccurrences(of: "\"", with: "\u{201D}"),
+        "> " + code.replacingOccurrences(of: ",", with: ",\n> "),
+        "\u{FEFF}" + code.replacingOccurrences(of: "/", with: "/\u{200B}"),
     ])
     func readsACodeCopiedFromAMessage(pasted: String) {
         #expect(PairingCode(pasted)?.text == Self.code)
@@ -71,9 +73,20 @@ import Testing
         "Codes start with slyy_ and look like this: \(short) Bye",
         short[..<middle] + "\r\n" + short[middle...],
         "  \(short[..<middle]) \n\t\(short[middle...])  \nBye",
+        "> \(short[..<middle])\n> \(short[middle...])\n> Bye",
+        ">> \(short[..<middle])\r\n>>\(short[middle...])",
+        "\u{FEFF}\(short[..<middle])\u{200B}\(short[middle...])\u{2060}",
+        "\(short[..<middle])\u{AD}\(short[middle...])\u{200D}",
+        "\(short[..<middle])\u{A0}\n\(short[middle...])",
     ])
     func readsAShortCodeCopiedFromAMessage(pasted: String) {
         #expect(PairingCode(pasted)?.text == Self.short)
+    }
+
+    /// Some programs make one long dash out of two hyphens.
+    @Test(arguments: ["\u{2013}", "\u{2014}"])
+    func readsAShortCodeWithLongDashes(dash: String) {
+        #expect(PairingCode(Self.port.replacingOccurrences(of: "--", with: dash))?.text == Self.port)
     }
 
     @Test(arguments: [
