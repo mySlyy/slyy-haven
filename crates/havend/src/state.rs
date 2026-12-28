@@ -202,7 +202,7 @@ impl State {
         self.grants = next;
         if revoked {
             self.audit
-                .write("grant.revoked", [("app", audit::name(app))]);
+                .write("grant.revoked", &[("app", audit::name(app))]);
         }
         Ok(revoked)
     }
@@ -237,10 +237,10 @@ impl State {
                 ("url", audit::name(&p.url)),
                 ("pinned", Value::Bool(p.spki.is_some())),
             ];
-            self.audit.write("device.paired", more);
+            self.audit.write("device.paired", &more);
         } else if let Some(p) = was {
             let device = [("device", audit::name(&p.device_id))];
-            self.audit.write("device.unpaired", device);
+            self.audit.write("device.unpaired", &device);
         }
         Ok(())
     }
@@ -326,7 +326,7 @@ impl State {
             ("classes", Value::Arr(classes)),
             ("agent", Value::Bool(p.ask.agent)),
         ];
-        self.audit.write(event, more);
+        self.audit.write(event, &more);
         Ok(Some(p.waiters.iter().filter_map(Weak::upgrade).collect()))
     }
 }
