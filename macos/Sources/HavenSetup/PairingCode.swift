@@ -108,8 +108,10 @@ package struct PairingCode: Equatable, Sendable {
         }
     }
 
+    /// As Haven connects to it: `host` would show `xn--…` names in letters that
+    /// can look like those of another name.
     private static func host(_ url: String) -> String? {
-        guard let parts = URLComponents(string: url), let host = parts.host, !host.isEmpty else { return nil }
+        guard let parts = URLComponents(string: url), let host = parts.encodedHost, !host.isEmpty else { return nil }
         guard let port = parts.port, port != 443 else { return host }
         return "\(host):\(port)"
     }

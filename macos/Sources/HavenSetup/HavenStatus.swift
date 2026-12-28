@@ -80,7 +80,7 @@ extension HavenStatus {
         }
         self.version = reply.version
         self.link = link
-        host = reply.link.url.flatMap { URLComponents(string: $0)?.host }
+        host = reply.link.url.flatMap { URLComponents(string: $0)?.encodedHost }
         apps = reply.grants.apps.map {
             App(key: $0.app, name: $0.name, access: Access(classes: $0.classes ?? [], agent: $0.agent ?? false))
         }

@@ -107,6 +107,13 @@ final class HavendTests {
         #expect(request.app.access == .init(classes: ["flash"], agent: true))
     }
 
+    @Test func showsTheServersNameAsItIs() throws {
+        let status = try HavenStatus(json: #"""
+            {"version":"0.3.0","link":{"state":"connected","url":"wss://xn--80ak6aa92e.com/v1/racp/ws"},"grants":{"apps":[],"pending":[]}}
+            """#)
+        #expect(status.host == "xn--80ak6aa92e.com")
+    }
+
     @Test func anUnsignedAppHasNoBundleIdentifier() {
         let app = HavenStatus.App(key: "exe:/tmp/x", name: "x", access: .init(classes: [], agent: true))
         #expect(app.bundleID == nil)

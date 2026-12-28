@@ -64,6 +64,15 @@ import Testing
         #expect(PairingCode(json(":443"))?.host == "slyy.example.com")
     }
 
+    /// In its own letters this name looks like "apple.com".
+    @Test(arguments: [
+        "slyy_AQHypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAXhuLS04MGFrNmFhOTJlLmNvbR6dzpw",
+        code.replacingOccurrences(of: "slyy.example.com", with: "xn--80ak6aa92e.com"),
+    ])
+    func doesNotShowALookalikeName(pasted: String) {
+        #expect(PairingCode(pasted)?.host == "xn--80ak6aa92e.com")
+    }
+
     static let middle = short.index(short.startIndex, offsetBy: 76)
 
     @Test(arguments: [
