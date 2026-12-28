@@ -1,6 +1,8 @@
 //! `havend` runs the daemon; the same binary called `haven` (or `havend <cmd>`)
 //! is the CLI, and on macOS its own installer (`install.rs`). One binary keeps
-//! the install small; there is no app bundle and no tray (removed 2026-12-05).
+//! the install small. The Slyy Haven app (`macos/`) carries it and is its user
+//! interface; it runs only while its window is open and does everything through
+//! this CLI.
 //!
 //! Haven's only secret is its own RACP device token, kept in the OS
 //! keystore (hub ADR 0005, P2): no provider keys, no passwords.
@@ -11,6 +13,7 @@
 compile_error!("havend is macOS only (hub ADR 0011); haven-core stays portable");
 
 mod audit;
+mod exec;
 mod install;
 mod keystore;
 mod link;

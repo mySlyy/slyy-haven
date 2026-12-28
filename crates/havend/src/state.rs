@@ -122,16 +122,17 @@ pub struct State {
 
 pub type Shared = Arc<Mutex<State>>;
 
-fn write_atomic(path: &Path, data: &str) -> io::Result<()> {
+/// Replace `path` with `data` in one step (temp file and rename).
+pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     {
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
+            .mode(mode)
             .open(&tmp)?;
-        f.write_all(data.as_bytes())?;
+        f.write_all(data)?;
         f.sync_all()?;
     }
     std::fs::rename(&tmp, path)
@@ -186,7 +187,11 @@ impl State {
     }
 
     fn write_grants(&self, store: &Store) -> io::Result<()> {
-        write_atomic(&self.dir.join("grants.json"), &store.to_json())
+        write_atomic(
+            &self.dir.join("grants.json"),
+            store.to_json().as_bytes(),
+            0o600,
+        )
     }
 
     /// Revoke an app: written to disk, then applied.
@@ -210,7 +215,10 @@ impl State {
         let p = paired.as_ref().map_or(Value::Null, Paired::to_value);
         write_atomic(
             &self.dir.join("config.json"),
-            &Value::obj([("version", Value::Num(1.0)), ("slyyd", v), ("paired", p)]).to_json(),
+            Value::obj([("version", Value::Num(1.0)), ("slyyd", v), ("paired", p)])
+                .to_json()
+                .as_bytes(),
+            0o600,
         )
     }
 

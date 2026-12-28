@@ -1,19 +1,25 @@
 //! `haven install` / `haven uninstall` (macOS): run havend as a per-user
-//! launch agent. No app bundle: the signed, notarized `havend` installs itself.
+//! launch agent. The Slyy Haven app runs these for the user; the signed,
+//! notarized `havend` also installs itself without the app.
 //!
 //! install:
-//!   1. copy this binary to ~/Library/Application Support/Slyy Haven/bin/havend
-//!      (temp file + rename: a running daemon keeps its old inode)
-//!   2. write ~/Library/LaunchAgents/ai.slyy.havend.plist pointing at that copy
+//!   1. inside the app: run from there, and link
+//!      ~/Library/Application Support/Slyy Haven/bin/havend to it. Without the
+//!      app: copy this binary to that path (temp file + rename: a running
+//!      daemon keeps its old inode)
+//!   2. write ~/Library/LaunchAgents/ai.slyy.havend.plist pointing at that binary
 //!   3. launchctl bootout (old) + bootstrap (new) in the user's GUI domain,
 //!      then wait for the socket. launchd owns the socket (socket activation,
 //!      see server::listener): it creates it in the app-group container,
 //!      starts havend at login and again on demand after a crash
 //!
 //! Running it again updates the binary and restarts the agent.
-//! uninstall: unload, remove the plist and the binary (the socket file may stay). State (grants, pairing)
-//! and the Keychain device token stay; `haven unpair` first drops the token.
+//! uninstall: unload, remove the plist and the binary or link (the socket file
+//! may stay). State (grants, pairing) and the Keychain device token stay;
+//! `haven unpair` first drops the token.
 
+use crate::paths::APP;
+use crate::state::write_atomic;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -52,6 +58,8 @@ fn xml_escape(s: &str) -> String {
 /// Launch agent: start at login, restart only after a crash (a clean exit,
 /// e.g. "already running", must not loop), stderr to a log file. launchd
 /// owns the socket (`Sockets`, mode 0600 = 384); see server::listener.
+/// macOS shows the agent under the app's name in Login Items and asks for
+/// local network access in the app's name (AssociatedBundleIdentifiers).
 pub fn plist(bin: &Path, log: &Path, sock: &Path) -> String {
     let bin = xml_escape(&bin.to_string_lossy());
     let log = xml_escape(&log.to_string_lossy());
@@ -63,6 +71,8 @@ pub fn plist(bin: &Path, log: &Path, sock: &Path) -> String {
 <dict>
 	<key>Label</key>
 	<string>{LABEL}</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>{APP}</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>{bin}</string>
@@ -95,56 +105,10 @@ pub fn plist(bin: &Path, log: &Path, sock: &Path) -> String {
     )
 }
 
-/// Run /bin/launchctl with `args`, output discarded (its retries are noise);
-/// Ok when it exits 0. posix_spawn instead of std::process::Command: havend
-/// spawns nothing else, and Command costs ~30 KB of the size budget.
 fn launchctl(args: &[&str]) -> Result<(), String> {
-    use std::ffi::CString;
-    let argv_c = std::iter::once("launchctl")
-        .chain(args.iter().copied())
-        .map(CString::new)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| "launchctl: argument contains NUL".to_string())?;
-    let mut argv: Vec<*mut libc::c_char> = argv_c.iter().map(|c| c.as_ptr() as *mut _).collect();
-    argv.push(std::ptr::null_mut());
-    // launchctl needs no environment.
-    let envp: [*mut libc::c_char; 1] = [std::ptr::null_mut()];
-    unsafe {
-        let mut fa: libc::posix_spawn_file_actions_t = std::mem::zeroed();
-        libc::posix_spawn_file_actions_init(&mut fa);
-        for fd in [1, 2] {
-            libc::posix_spawn_file_actions_addopen(
-                &mut fa,
-                fd,
-                c"/dev/null".as_ptr(),
-                libc::O_WRONLY,
-                0,
-            );
-        }
-        let mut pid: libc::pid_t = 0;
-        let rc = libc::posix_spawn(
-            &mut pid,
-            c"/bin/launchctl".as_ptr(),
-            &fa,
-            std::ptr::null(),
-            argv.as_ptr(),
-            envp.as_ptr(),
-        );
-        libc::posix_spawn_file_actions_destroy(&mut fa);
-        if rc != 0 {
-            return Err(format!("launchctl: spawn failed ({rc})"));
-        }
-        let mut status = 0;
-        while libc::waitpid(pid, &mut status, 0) < 0 {
-            if *libc::__error() != libc::EINTR {
-                return Err("launchctl: wait failed".into());
-            }
-        }
-        if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
-            Ok(())
-        } else {
-            Err(format!("launchctl {} failed (status {status})", args[0]))
-        }
+    match crate::exec::wait(crate::exec::spawn(c"/bin/launchctl", args)?)? {
+        0 => Ok(()),
+        code => Err(format!("launchctl {} failed ({code})", args[0])),
     }
 }
 
@@ -153,16 +117,30 @@ fn bootout() {
     let _ = launchctl(&["bootout", &format!("{}/{LABEL}", domain())]);
 }
 
-/// Write `data` to `path` (mode 0600 or 0700) via a temp file and rename.
-fn write_atomic(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
+/// Write `data` to `path`, in a folder that may not exist yet.
+fn write(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
     let dir = path.parent().ok_or("bad path")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::create_dir_all(dir)
+        .and_then(|()| write_atomic(path, data, mode))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Inside the app havend runs from where it is: one copy on disk, replaced
+/// together with the app.
+fn in_app(me: &Path) -> bool {
+    me.ends_with("Contents/MacOS/havend")
+}
+
+/// Keep the CLI at its known path as a link to the app's havend. Replaces the
+/// copy an install without the app left there.
+fn link_cli(at: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(d) = at.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = at.with_extension("tmp");
+    let _ = std::fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(to, &tmp)?;
+    std::fs::rename(&tmp, at)
 }
 
 pub fn install() -> Result<(), String> {
@@ -182,11 +160,14 @@ pub fn install() -> Result<(), String> {
     let me = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .map_err(|e| format!("own path: {e}"))?;
-    let bin = bin_path(&home);
+    let mut bin = bin_path(&home);
+    if in_app(&me) {
+        link_cli(&bin, &me).map_err(|e| format!("{}: {e}", bin.display()))?;
+        bin = me;
     // Copy unless we already are the installed binary.
-    if std::fs::canonicalize(&bin).ok().as_deref() != Some(me.as_path()) {
+    } else if std::fs::canonicalize(&bin).ok().as_deref() != Some(me.as_path()) {
         let data = std::fs::read(&me).map_err(|e| format!("{}: {e}", me.display()))?;
-        write_atomic(&bin, &data, 0o700)?;
+        write(&bin, &data, 0o700)?;
     }
     let log = log_path(&home);
     if let Some(d) = log.parent() {
@@ -199,7 +180,7 @@ pub fn install() -> Result<(), String> {
         crate::paths::ensure_socket_dir(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
     let pl = plist_path(&home);
-    write_atomic(&pl, plist(&bin, &log, &sock).as_bytes(), 0o600)?;
+    write(&pl, plist(&bin, &log, &sock).as_bytes(), 0o600)?;
 
     bootout();
     // bootout returns before the old process is gone: retry briefly.
@@ -273,5 +254,33 @@ mod tests {
         assert!(p.contains("<integer>384</integer>"));
         assert!(p.contains("<string>ai.slyy.havend</string>"));
         assert!(!p.contains("a&b"));
+        assert!(p.contains("<key>AssociatedBundleIdentifiers</key>\n\t<string>ai.slyy.haven<"));
+    }
+
+    #[test]
+    fn only_the_apps_havend_runs_in_place() {
+        let app = "/Applications/Slyy Haven.app/Contents/MacOS/havend";
+        assert!(in_app(Path::new(app)));
+        assert!(!in_app(&bin_path(Path::new("/Users/a"))));
+        assert!(!in_app(Path::new("/Users/a/Downloads/havend")));
+    }
+
+    #[test]
+    fn the_cli_link_replaces_an_older_copy() {
+        let dir = std::env::temp_dir().join(format!("haven-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (at, to) = (bin_path(&dir), dir.join("havend"));
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "0.1.0").unwrap();
+        std::fs::write(&to, "new").unwrap();
+        for _ in 0..2 {
+            link_cli(&at, &to).unwrap();
+            assert_eq!(std::fs::read_link(&at).unwrap(), to);
+        }
+        // Going back to an install without the app replaces the link, not the app.
+        write(&at, b"0.1.0", 0o700).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), "0.1.0");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

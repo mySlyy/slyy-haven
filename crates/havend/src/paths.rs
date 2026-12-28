@@ -40,6 +40,10 @@ const fn valid_team_id(t: &str) -> &str {
     t
 }
 
+/// Bundle identifier of the Slyy Haven app. The app is not Haven itself
+/// (peer::HAVEN_IDENTIFIERS): it acts through the CLI it carries.
+pub const APP: &str = "ai.slyy.haven";
+
 fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
