@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draw the Slyy Haven app icon: the Slyy family's white tile and blue dot
-(same grid as Slyy Mailr) with a shield. Needs Pillow; run it only to change
-the icon, the result is in the repository.
+(same grid as Slyy Mailr) with a shield. Needs Pillow and numpy; run it only to
+change the icon, the result is in the repository.
 
 usage: scripts/make_icon.py macos/Resources/AppIcon.icns [preview.png]
 """
@@ -9,11 +9,13 @@ import io
 import struct
 import sys
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 BLUE = (43, 59, 255, 255)  # Slyy blue, #2B3BFF
 WHITE = (255, 255, 255, 255)
 SCALE = 4  # supersampling
+COLOURS = 64  # per picture; more cannot be seen, and all of them make the file six times as large
 
 
 def shield(size: float, cx: float, cy: float) -> list[tuple[float, float]]:
@@ -66,13 +68,36 @@ def icon(px: int) -> Image.Image:
     return result
 
 
+def reduced(picture: Image.Image) -> Image.Image:
+    """The picture with a palette of the COLOURS that fit it best. Pillow's own
+    quantizers do not weigh a colour by its opacity and leave rings in the shadow."""
+    rgba = np.asarray(picture, dtype=np.float64).reshape(-1, 4)
+    seen = np.concatenate([rgba[:, :3] * rgba[:, 3:] / 255, rgba[:, 3:]], axis=1)
+    colours, place, count = np.unique(seen, axis=0, return_inverse=True, return_counts=True)
+    weight = np.sqrt(count)  # so that the few pixels of an edge count too
+    kept = np.argsort(-count)[: COLOURS // 2]  # white, blue and the shadow stay exactly as they are
+    palette = colours[np.linspace(0, len(colours) - 1, COLOURS).astype(int)]
+    palette[: len(kept)] = colours[kept]
+    for _ in range(60):
+        nearest = ((colours[:, None] - palette[None]) ** 2).sum(axis=2).argmin(axis=1)
+        for i in range(len(kept), COLOURS):
+            if (nearest == i).any():
+                palette[i] = np.average(colours[nearest == i], axis=0, weights=weight[nearest == i])
+    alpha = palette[:, 3:].round()
+    rgb = np.where(alpha > 0, palette[:, :3] * 255 / np.maximum(alpha, 1), 0).clip(0, 255).round()
+    result = Image.fromarray(nearest[place].reshape(picture.size[::-1]).astype(np.uint8), "P")
+    result.putpalette(rgb.astype(np.uint8).tobytes())
+    result.info["transparency"] = alpha.astype(np.uint8).tobytes()
+    return result
+
+
 def main() -> None:
     chunks = b""
     # Each size once; macOS scales the few it does not find. No entry for 16 pixels:
     # macOS does not read a PNG there and shows noise.
-    for kind, px in [("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic14", 512), ("ic10", 1024)]:
+    for kind, px in [("ic11", 32), ("ic12", 64), ("ic07", 128), ("ic13", 256), ("ic14", 512)]:
         png = io.BytesIO()
-        icon(px).save(png, "PNG", optimize=True)
+        reduced(icon(px)).save(png, "PNG", optimize=True)
         chunks += kind.encode() + struct.pack(">I", len(png.getvalue()) + 8) + png.getvalue()
     with open(sys.argv[1], "wb") as f:
         f.write(b"icns" + struct.pack(">I", len(chunks) + 8) + chunks)
