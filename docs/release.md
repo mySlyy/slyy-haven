@@ -2,6 +2,12 @@
 
 What ships is `slyy-haven-<version>-mac-apple-silicon.dmg`: one signed, notarized `Slyy Haven.app` with `havend` inside. The `macos` CI job builds, tests, signs, notarizes and staples it; a release publishes that very file.
 
+## Evaluation builds
+
+A version with a suffix, such as `0.3.2-ip.1`, is an evaluation build: it contains a proposal that is not decided yet, here hub ADR 0018 (servers at an IP address). It is signed and notarized like a release, so that it can be tested on a real Mac, but it is never published, tagged or merged. Hand out the artifact of the CI run to named testers only.
+
+Replacing it with a release keeps the pairing and the permissions. If the release does not contain the proposal, it does not connect to a server at an IP address with its own certificate; the Mac then shows "Not connected".
+
 ## Checklist
 
 1. Version in `Cargo.toml` (the app takes it from there), `cargo update --workspace` in the root and in `fuzz/`, commit `release: <version>`. Every build that leaves the CI for somebody’s Mac needs a version of its own: the app replaces the running service only when the version differs, so an update with the same number leaves the old service running.

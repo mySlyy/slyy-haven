@@ -9,7 +9,7 @@ version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-sed "s/__VERSION__/$version/" "$root/packaging/macos/Info.plist" > "$app/Contents/Info.plist"
+sed "s/<string>__VERSION__</<string>$version</; s/<string>__NUMBER__</<string>${version%%-*}</" "$root/packaging/macos/Info.plist" > "$app/Contents/Info.plist"
 cp "$havend" "$app/Contents/MacOS/havend"
 cp "$window" "$app/Contents/MacOS/SlyyHaven"
 strip -rSTx "$app/Contents/MacOS/SlyyHaven"

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/haven-core", "crates/havend"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.2-ip.1"
 edition = "2021"
 license = "MIT"
 publish = false
