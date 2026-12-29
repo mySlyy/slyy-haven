@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "haven-core"
-version = "0.3.1"
+version = "0.3.1-ip.1"
 
 [[package]]
 name = "haven-fuzz"
