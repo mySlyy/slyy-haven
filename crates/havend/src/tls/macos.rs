@@ -28,7 +28,7 @@ const ERR_SSL_CLOSED_NO_NOTIFY: OSStatus = -9816;
 const ERR_SSL_CERT_INVALID: OSStatus = -9807;
 const ERR_SSL_SERVER_AUTH_COMPLETED: OSStatus = -9841;
 const IO_ERR: OSStatus = -36;
-const K_SSL_BREAK_ON_SERVER_AUTH: u32 = 0;
+const K_SSL_BREAK_ON_SERVER_AUTH: i32 = 0;
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
 #[link(name = "Security", kind = "framework")]
@@ -38,7 +38,7 @@ extern "C" {
     fn SSLSetConnection(ctx: SSLContextRef, conn: SSLConnectionRef) -> OSStatus;
     fn SSLSetPeerDomainName(ctx: SSLContextRef, name: *const u8, len: usize) -> OSStatus;
     fn SSLSetProtocolVersionMin(ctx: SSLContextRef, v: i32) -> OSStatus;
-    fn SSLSetSessionOption(ctx: SSLContextRef, option: u32, value: u8) -> OSStatus;
+    fn SSLSetSessionOption(ctx: SSLContextRef, option: i32, value: u8) -> OSStatus;
     fn SSLHandshake(ctx: SSLContextRef) -> OSStatus;
     fn SSLRead(ctx: SSLContextRef, data: *mut c_void, len: usize, done: *mut usize) -> OSStatus;
     fn SSLWrite(ctx: SSLContextRef, data: *const c_void, len: usize, done: *mut usize) -> OSStatus;
