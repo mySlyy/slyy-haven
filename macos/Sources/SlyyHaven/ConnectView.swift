@@ -24,7 +24,7 @@ struct ConnectView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(code == nil
                 ? "Ask the person who runs your Slyy server for a pairing code. Copy the whole text and paste it here. A code works once and only for a few minutes."
-                : "Check that this is your server. Only connect to a server you know.")
+                : "Check that this is your server. If you are not sure, ask the person who gave you the code.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
@@ -43,7 +43,11 @@ struct ConnectView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
-                if problem?.hasDetails == true {
+                if problem == .untrusted {
+                    // The step that helps; trying again is not a way around it.
+                    Button("Copy Details") { haven.copyDetails() }.primary()
+                        .padding(.top, 12)
+                } else if problem?.hasDetails == true {
                     Button("Copy Details") { haven.copyDetails() }
                         .buttonStyle(.link)
                         .padding(.top, 8)
@@ -64,6 +68,8 @@ struct ConnectView: View {
                 }
                 if needsNewCode {
                     Button("Use Another Code") { pasted = "" }.primary()
+                } else if problem == .untrusted {
+                    Button("Try Again", action: connect)
                 } else {
                     Button(problem == nil ? "Connect" : "Try Again", action: connect)
                         .primary()
@@ -180,7 +186,7 @@ private extension PairingProblem {
         case .untrusted:
             "This Mac cannot confirm that \(host) is genuine, so Haven did not connect. Send the details to the person who runs the server."
         case .wrongServer:
-            "\(host) is not the server this code was made for, so Haven did not connect. Tell the person who runs the server."
+            "\(host) is not the server this code was made for, so Haven did not connect. Send the details to the person who runs the server."
         case .keychain:
             "Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code."
         case .other:

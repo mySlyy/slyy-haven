@@ -42,11 +42,11 @@ struct OverviewView: View {
                     } subtitle: {
                         Text(app.access.isEmpty ? "Not allowed" : app.isMissing ? "Allowed, but not on this Mac" : "Allowed")
                     } action: {
-                        Button(app.access.isEmpty ? "Let It Ask Again" : "Remove") {
+                        Button(app.access.isEmpty ? "Let It Ask Again" : "Remove Permission") {
                             haven.perform { try await $0.forget(app) }
                         }
                         .accessibilityLabel(app.access.isEmpty
-                            ? Text("Let \(app.displayName) ask again") : Text("Remove \(app.displayName)"))
+                            ? Text("Let \(app.displayName) ask again") : Text("Remove permission for \(app.displayName)"))
                     }
                 }
                 if status.apps.isEmpty {

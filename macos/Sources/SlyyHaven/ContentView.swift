@@ -33,7 +33,7 @@ struct ContentView: View {
             }
         case .welcome:
             Message("Welcome to Slyy Haven",
-                    text: "Haven lets the apps on this Mac use AI on your own Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in.") {
+                    text: "Haven lets the apps on this Mac use AI on your Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in.") {
                 Button("Set Up Haven") { Task { await haven.model.setUp() } }.primary()
             }
         case .setUpFailed:
@@ -63,7 +63,7 @@ struct ContentView: View {
                 Button("Connect Again") { isChangingServer = true }.primary()
             }
         } else if status.link == .repairNeeded {
-            Message("Your server has changed", symbol: "exclamationmark.shield",
+            Message("Your Slyy server has changed", symbol: "exclamationmark.shield",
                     text: "\(status.host ?? "") does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code.") {
                 Button("Connect Again") { isChangingServer = true }.primary()
             }
@@ -103,7 +103,7 @@ extension View {
 struct LocalNetworkHint: View {
     var body: some View {
         if #available(macOS 15, *) {
-            Text("Is the server in your own network? Then turn on Slyy Haven in System Settings under Privacy & Security, Local Network.")
+            Text("If the server is in your home or office network, turn on Slyy Haven in System Settings under Privacy & Security, Local Network.")
         }
     }
 }

@@ -4,7 +4,7 @@
 "Drag Slyy Haven into your Applications folder, then open it from there." = "Ziehen Sie Slyy Haven in den Ordner „Programme“ und öffnen Sie es dort.";
 "Open Applications Folder" = "Ordner „Programme“ öffnen";
 "Welcome to Slyy Haven" = "Willkommen bei Slyy Haven";
-"Haven lets the apps on this Mac use AI on your own Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in." = "Mit Haven nutzen die Apps auf diesem Mac die KI auf Ihrem eigenen Slyy-Server. Sie entscheiden, welche Apps das dürfen. Haven arbeitet im Hintergrund und startet, wenn Sie sich anmelden.";
+"Haven lets the apps on this Mac use AI on your Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in." = "Mit Haven nutzen die Apps auf diesem Mac die KI auf Ihrem Slyy-Server. Sie entscheiden, welche Apps das dürfen. Haven arbeitet im Hintergrund und startet, wenn Sie sich anmelden.";
 "Set Up Haven" = "Haven einrichten";
 "Haven could not start" = "Haven konnte nicht starten";
 "Try again. If it still does not work, restart your Mac and open Slyy Haven once more." = "Versuchen Sie es erneut. Wenn es weiterhin nicht klappt, starten Sie den Mac neu und öffnen Sie Slyy Haven noch einmal.";
@@ -17,11 +17,11 @@
 /* Connecting */
 "Connect to your Slyy server" = "Mit Ihrem Slyy-Server verbinden";
 "Ask the person who runs your Slyy server for a pairing code. Copy the whole text and paste it here. A code works once and only for a few minutes." = "Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen Kopplungscode. Kopieren Sie den ganzen Text und setzen Sie ihn hier ein. Ein Code gilt nur einmal und nur wenige Minuten.";
-"Check that this is your server. Only connect to a server you know." = "Prüfen Sie, ob das Ihr Server ist. Verbinden Sie sich nur mit einem Server, den Sie kennen.";
+"Check that this is your server. If you are not sure, ask the person who gave you the code." = "Prüfen Sie, ob das Ihr Server ist. Fragen Sie im Zweifel die Person, von der Sie den Code haben.";
 "Pairing code" = "Kopplungscode";
 "Server" = "Server";
 "Valid until" = "Gültig bis";
-"Use Another Code" = "Code ändern";
+"Use Another Code" = "Anderer Code";
 "Connect" = "Verbinden";
 "Connecting…" = "Verbindung wird hergestellt …";
 "Cancel" = "Abbrechen";
@@ -31,9 +31,9 @@
 "This is not a complete pairing code. Copy the whole text you received and paste it again." = "Dieser Kopplungscode ist nicht vollständig. Kopieren Sie den ganzen Text, den Sie erhalten haben, und setzen Sie ihn noch einmal ein.";
 "This code needs a newer version of Haven. Update Haven and paste the code again." = "Für diesen Code brauchen Sie eine neuere Version von Haven. Aktualisieren Sie Haven und setzen Sie den Code noch einmal ein.";
 "Haven cannot reach %@. Check your internet connection. If you use a VPN for work, turn it on." = "Haven erreicht %@ nicht. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
-"Is the server in your own network? Then turn on Slyy Haven in System Settings under Privacy & Security, Local Network." = "Steht der Server in Ihrem eigenen Netzwerk? Dann schalten Sie Slyy Haven in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“ ein.";
+"If the server is in your home or office network, turn on Slyy Haven in System Settings under Privacy & Security, Local Network." = "Steht der Server in Ihrem Netzwerk zu Hause oder im Büro, schalten Sie Slyy Haven in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“ ein.";
 "This Mac cannot confirm that %@ is genuine, so Haven did not connect. Send the details to the person who runs the server." = "Dieser Mac kann nicht bestätigen, dass %@ echt ist. Haven hat sich deshalb nicht verbunden. Senden Sie die Details an die Person, die den Server betreut.";
-"%@ is not the server this code was made for, so Haven did not connect. Tell the person who runs the server." = "Dieser Code wurde nicht für %@ erstellt. Haven hat sich deshalb nicht verbunden. Informieren Sie die Person, die den Server betreut.";
+"%@ is not the server this code was made for, so Haven did not connect. Send the details to the person who runs the server." = "Dieser Code wurde nicht für %@ erstellt. Haven hat sich deshalb nicht verbunden. Senden Sie die Details an die Person, die den Server betreut.";
 "Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code." = "Haven konnte seinen Schlüssel nicht im Schlüsselbund speichern. Melden Sie sich am Mac ab und wieder an und bitten Sie um einen neuen Code.";
 "Haven could not connect. Try again. If it keeps failing, send the details to the person who runs the server." = "Haven konnte sich nicht verbinden. Versuchen Sie es erneut. Klappt es weiterhin nicht, senden Sie die Details an die Person, die den Server betreut.";
 
@@ -45,7 +45,7 @@
 "Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on." = "Haven versucht es weiter. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
 "This Mac is no longer connected" = "Dieser Mac ist nicht mehr verbunden";
 "Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code." = "Ihr Slyy-Server hat diesen Mac entfernt. Um ihn wieder zu verbinden, bitten Sie die Person, die den Server betreut, um einen neuen Kopplungscode.";
-"Your server has changed" = "Ihr Server hat sich geändert";
+"Your Slyy server has changed" = "Ihr Slyy-Server hat sich geändert";
 "%@ does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code." = "%@ weist sich nicht als der Server aus, mit dem Sie sich verbunden haben. Haven hat die Verbindung deshalb beendet. Fragen Sie die Person, die den Server betreut, ob das so gewollt ist, und bitten Sie um einen neuen Kopplungscode.";
 "Connect Again" = "Erneut verbinden";
 
@@ -54,8 +54,8 @@
 "Allowed" = "Erlaubt";
 "Allowed, but not on this Mac" = "Erlaubt, aber nicht auf diesem Mac";
 "Not allowed" = "Nicht erlaubt";
-"Remove" = "Entfernen";
-"Remove %@" = "%@ entfernen";
+"Remove Permission" = "Erlaubnis entziehen";
+"Remove permission for %@" = "%@ die Erlaubnis entziehen";
 "Let It Ask Again" = "Erneut fragen lassen";
 "Let %@ ask again" = "%@ erneut fragen lassen";
 "No apps yet. Open Slyy Mailr and use one of its AI features. Haven then asks you here." = "Noch keine Apps. Öffnen Sie Slyy Mailr und nutzen Sie dort eine KI-Funktion. Haven fragt Sie dann hier.";
