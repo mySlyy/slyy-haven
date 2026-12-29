@@ -52,7 +52,7 @@ final class HavendTests {
         #expect(status.link == .unpaired)
         #expect(status.host == nil)
         #expect(status.apps.isEmpty && status.requests.isEmpty)
-        #expect(status.version.split(separator: ".").count == 3)
+        #expect(try await havend.run(["version"]).hasPrefix("havend \(status.version) ("))
     }
 
     @Test func pairingProblemsAreRecognized() async throws {
