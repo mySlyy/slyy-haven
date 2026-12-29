@@ -397,6 +397,8 @@ def main(app: str, program: str, team: str, pictures: pathlib.Path, by_address: 
         subprocess.run(["osascript", "-e", 'quit app id "ai.slyy.haven"'], capture_output=True, timeout=60)
         havend("unpair")
         havend("uninstall")
+        # The command keeps the permissions; the app's own Uninstall removes them, too.
+        shutil.rmtree(HOME / "Library/Application Support/Slyy Haven", ignore_errors=True)
         shutil.rmtree(APP, ignore_errors=True)
         server.shutdown()
     print("journey: from the disk image to an answer in Mailr, all steps passed")
