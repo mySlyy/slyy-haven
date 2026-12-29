@@ -45,8 +45,8 @@ class Key:
         self.file.write_bytes(openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout"))
         self.fingerprint = hashlib.sha256(openssl("pkey", "-in", self.file, "-pubout", "-outform", "DER")).digest()
 
-    def certificate(self, name="IP:127.0.0.1", start=-DAY, end=90 * DAY, purpose=SERVER) -> str:
-        """A certificate this key signed itself, as PEM."""
+    def certificate(self, name="IP:127.0.0.1", start=-DAY, end=90 * DAY, purpose=SERVER, issuer=None) -> str:
+        """A certificate this key signed itself, or another key did, as PEM."""
         work = pathlib.Path(tempfile.mkdtemp(dir=self.folder))
         (work / "index").touch()
         (work / "serial").write_text(os.urandom(8).hex() + "\n")
@@ -55,13 +55,18 @@ class Key:
             f"[ca]\ndefault_ca=own\n[own]\nnew_certs_dir={work.as_posix()}\ndatabase={(work / 'index').as_posix()}\n"
             f"serial={(work / 'serial').as_posix()}\ndefault_md=sha256\npolicy=policy\nx509_extensions=leaf\n"
             "[policy]\ncommonName=supplied\n[req]\ndistinguished_name=subject\n[subject]\n"
-            f"[leaf]\nsubjectAltName={name}\nbasicConstraints={LEAF}\nkeyUsage=critical,digitalSignature\n"
-            f"extendedKeyUsage={purpose}\n"
+            f"[leaf]\nsubjectAltName={name}\nextendedKeyUsage={purpose}\n"
+            # A company's own authority often leaves these two out.
+            + ("" if issuer else f"basicConstraints={LEAF}\nkeyUsage=critical,digitalSignature\n")
         )
         request, out = work / "request", work / "certificate"
-        openssl("req", "-new", "-key", self.file, "-subj", "/CN=Slyyd", "-config", config, "-out", request)
+        openssl("req", "-new", "-key", self.file, "-subj", f"/CN={self.name}", "-config", config, "-out", request)
+        signer = ["-keyfile", self.file, "-selfsign"]
+        if issuer:
+            (work / "issuer").write_text(issuer.certificate())
+            signer = ["-keyfile", issuer.file, "-cert", work / "issuer"]
         at = [time.strftime("%y%m%d%H%M%SZ", time.gmtime(time.time() + s)) for s in (start, end)]
-        openssl("ca", "-batch", "-selfsign", "-notext", "-config", config, "-keyfile", self.file, "-in", request,
+        openssl("ca", "-batch", "-notext", "-config", config, *signer, "-in", request,
                 "-startdate", at[0], "-enddate", at[1], "-out", out)
         return out.read_text()
 
@@ -136,9 +141,9 @@ def until(condition, what: str, seconds=40) -> None:
         time.sleep(0.1)
 
 
-def code(host: str, *keys: Key) -> str:
+def code(host: str, *keys: Key, expires=300) -> str:
     """A pairing code as in haven-core/src/link.rs, with the fingerprints of these keys."""
-    body = bytes([1, len(keys)]) + struct.pack("!I", int(time.time()) + 300) + os.urandom(32)
+    body = bytes([1, len(keys)]) + struct.pack("!I", int(time.time()) + expires) + os.urandom(32)
     body += b"".join(k.fingerprint for k in keys) + host.encode()
     return "slyy_" + base64.urlsafe_b64encode(body + struct.pack("!I", zlib.crc32(body))).decode().rstrip("=")
 
@@ -150,12 +155,13 @@ def code_without_fingerprint(host: str) -> str:
 
 def main(binary: str) -> None:
     folder = pathlib.Path(tempfile.mkdtemp(prefix="ip-"))
-    own, following, other = (Key(folder, n) for n in ("own", "next", "other"))
+    own, following, other, company = (Key(folder, n) for n in ("own", "next", "other", "company"))
     server = Server(folder)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     haven = Haven(binary, folder)
     address, name = f"127.0.0.1:{server.port}", f"localhost:{server.port}"
     good = own.certificate()
+    issued = dict(name="DNS:slyyd.test,IP:127.0.0.1", issuer=company)
     certificate = "TLS handshake with" if sys.platform != "darwin" else "OSStatus -98"
     failures = []
 
@@ -181,7 +187,19 @@ def main(binary: str) -> None:
         refused("certificate that is not valid yet", code(address, own), certificate, own, own.certificate(start=DAY))
         refused("certificate for another purpose", code(address, own), certificate, own, own.certificate(purpose="clientAuth"))
         refused("code without a fingerprint", code_without_fingerprint(address), certificate, own, good)
+        refused("another key, issued by the same company", code(address, own), wrong_key, other, other.certificate(**issued))
+        refused("company certificate, and a code without a fingerprint", code_without_fingerprint(address), certificate, own,
+                own.certificate(**issued))
+        refused("company certificate for another address", code(address, own), certificate, own,
+                own.certificate("DNS:slyyd.test,IP:127.0.0.2", issuer=company))
+        refused("expired company certificate", code(address, own), certificate, own,
+                own.certificate(start=-9 * DAY, end=-DAY, **issued))
         refused("name instead of an address", code(name, own), certificate, own, own.certificate("DNS:localhost,IP:127.0.0.1"))
+
+        server.show(own, own.certificate(**issued))
+        said = haven.pair(code(address, own))
+        check("pairs with an address and a certificate from the company's own authority", said == "", said)
+        haven.run("unpair")
 
         server.names.clear()
         server.show(own, good)
@@ -192,9 +210,14 @@ def main(binary: str) -> None:
             check("no server name is sent for an address", server.names <= {None}, server.names)
             log = folder / "log"
             connected = lambda: log.read_text().count("connected")  # noqa: E731
-            for what, key in (("a renewed certificate with the same key", own), ("the next key", following)):
+            for what, key, *chain in (
+                ("a renewed certificate with the same key", own, own.certificate(), other.certificate()),
+                ("a certificate from the company's own authority", own, own.certificate(**issued)),
+                ("the same with the authority behind it", own, own.certificate(**issued), company.certificate()),
+                ("the next key", following, following.certificate(**issued)),
+            ):
                 before = connected()
-                server.show(key, key.certificate(), other.certificate())
+                server.show(key, *chain)
                 until(lambda: connected() > before and haven.link() == "connected", f"no connection after {what}")
                 check(f"stays paired: {what}", True)
             before = server.spoken

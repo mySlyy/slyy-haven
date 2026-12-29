@@ -128,7 +128,9 @@ impl Ws {
         }
         let mut conn = conn?;
         // The certificate (host, dates, trust) was checked in the handshake;
-        // the pin comes on top of it. Plain ws:// exists only for loopback.
+        // the pin comes on top of it. At an IP address it was checked there
+        // too; once more here, so that no way past the handshake skips it.
+        // Plain ws:// exists only for loopback.
         match &conn {
             Conn::Tls(t) if p.spki.is_some() && !is_paired(&t.peer_spki()?) => {
                 return Err(Fail::Pin);
