@@ -22,6 +22,8 @@ env:
   # Room for the certificates and the timestamp in a signature; codesign reserves
   # twice as much and refuses to sign when this is not enough.
   SIGNATURE_SIZE: "9216"
+  # One checksum for each page of memory of an Apple silicon Mac, not four.
+  SIGNATURE_PAGE: "16384"
   # Runtime memory of havend (phys_footprint, KB): idle, and after 5 app connections.
   HAVEND_MEM_IDLE_KB: "2048"     # 2 MB
   # Target is < 2 MB in use on a Mac (1.65 MB measured); GitHub's macOS runner sits
@@ -165,8 +167,8 @@ jobs:
           # Only the app group. The file goes into the signature as it is, comments included.
           sed "s/__TEAM_ID__/$HAVEN_TEAM_ID/" packaging/macos/havend.entitlements > "$RUNNER_TEMP/havend.entitlements"
           codesign --force --options runtime --timestamp --signature-size "$SIGNATURE_SIZE" \
-            --sign "Developer ID Application" --keychain "$KC" --identifier ai.slyy.havend \
-            --entitlements "$RUNNER_TEMP/havend.entitlements" "$BIN"
+            --pagesize "$SIGNATURE_PAGE" --sign "Developer ID Application" --keychain "$KC" \
+            --identifier ai.slyy.havend --entitlements "$RUNNER_TEMP/havend.entitlements" "$BIN"
           # What we ship must be ours: identifier, team, Developer ID chain, hardened runtime, group.
           codesign --verify --strict --verbose=2 "$BIN"
           info="$(codesign -dv --verbose=2 "$BIN" 2>&1)"; echo "$info"
@@ -188,7 +190,8 @@ jobs:
           scripts/bundle-macos.sh "$BIN" "$window" dist
           if [ "$HAS_SIGNING" = "true" ]; then
             codesign --force --options runtime --timestamp --signature-size "$SIGNATURE_SIZE" \
-              --sign "Developer ID Application" --keychain "$RUNNER_TEMP/haven.keychain-db" "$APP"
+              --pagesize "$SIGNATURE_PAGE" --sign "Developer ID Application" \
+              --keychain "$RUNNER_TEMP/haven.keychain-db" "$APP"
             info="$(codesign -dv --verbose=2 "$APP" 2>&1)"; echo "$info"
             grep -qx "Identifier=ai.slyy.haven" <<< "$info"
             grep -qx "TeamIdentifier=$HAVEN_TEAM_ID" <<< "$info"
