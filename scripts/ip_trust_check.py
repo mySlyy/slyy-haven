@@ -11,104 +11,15 @@ usage: scripts/ip_trust_check.py <debug havend>
 Needs openssl; otherwise stdlib only.
 """
 
-import base64
-import hashlib
 import json
 import os
 import pathlib
-import socket
-import ssl
-import struct
 import subprocess
 import sys
 import tempfile
 import threading
-import time
-import zlib
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import stand_in_slyyd  # noqa: E402
-
-DAY = 86400
-LEAF = "critical,CA:FALSE"
-SERVER = "serverAuth"
-
-
-def openssl(*args) -> bytes:
-    return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True).stdout
-
-
-class Key:
-    def __init__(self, folder: pathlib.Path, name: str):
-        self.folder, self.name = folder, name
-        self.file = folder / f"{name}.key"
-        self.file.write_bytes(openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout"))
-        self.fingerprint = hashlib.sha256(openssl("pkey", "-in", self.file, "-pubout", "-outform", "DER")).digest()
-
-    def certificate(self, name="IP:127.0.0.1", start=-DAY, end=90 * DAY, purpose=SERVER, issuer=None) -> str:
-        """A certificate this key signed itself, or another key did, as PEM."""
-        work = pathlib.Path(tempfile.mkdtemp(dir=self.folder))
-        (work / "index").touch()
-        (work / "serial").write_text(os.urandom(8).hex() + "\n")
-        config = work / "config"
-        config.write_text(
-            f"[ca]\ndefault_ca=own\n[own]\nnew_certs_dir={work.as_posix()}\ndatabase={(work / 'index').as_posix()}\n"
-            f"serial={(work / 'serial').as_posix()}\ndefault_md=sha256\npolicy=policy\nx509_extensions=leaf\n"
-            "[policy]\ncommonName=supplied\n[req]\ndistinguished_name=subject\n[subject]\n"
-            f"[leaf]\nsubjectAltName={name}\nextendedKeyUsage={purpose}\n"
-            # A company's own authority often leaves these two out.
-            + ("" if issuer else f"basicConstraints={LEAF}\nkeyUsage=critical,digitalSignature\n")
-        )
-        request, out = work / "request", work / "certificate"
-        openssl("req", "-new", "-key", self.file, "-subj", f"/CN={self.name}", "-config", config, "-out", request)
-        signer = ["-keyfile", self.file, "-selfsign"]
-        if issuer:
-            (work / "issuer").write_text(issuer.certificate())
-            signer = ["-keyfile", issuer.file, "-cert", work / "issuer"]
-        at = [time.strftime("%y%m%d%H%M%SZ", time.gmtime(time.time() + s)) for s in (start, end)]
-        openssl("ca", "-batch", "-notext", "-config", config, *signer, "-in", request,
-                "-startdate", at[0], "-enddate", at[1], "-out", out)
-        return out.read_text()
-
-
-class Connection(stand_in_slyyd.Connection):
-    def handle(self) -> None:
-        # Haven speaks first; a client that only looked at the certificate says nothing.
-        try:
-            if not self.rfile.peek(1):
-                return
-        except OSError:
-            return
-        self.server.spoken += 1
-        super().handle()
-
-
-class Server(stand_in_slyyd.Slyyd):
-    """The stand-in behind TLS. Counts who got as far as sending something."""
-
-    def __init__(self, folder: pathlib.Path):
-        super().__init__(0, folder)
-        self.RequestHandlerClass = Connection
-        self.port = self.server_address[1]
-        self.folder, self.spoken, self.names = folder, 0, set()
-
-    def show(self, key: Key, *chain: str) -> None:
-        """From now on the server has this key and these certificates."""
-        pem = self.folder / "chain.pem"
-        pem.write_text("".join(chain))
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(pem, key.file)
-        context.sni_callback = lambda _, name, __: self.names.add(name)
-        self.context = context
-        for connection in list(self.open):
-            connection.request.shutdown(socket.SHUT_RDWR)
-
-    def get_request(self):
-        plain, address = super().get_request()
-        plain.settimeout(10)
-        tls = self.context.wrap_socket(plain, server_side=True)
-        tls.settimeout(None)
-        return tls, address
+from tls_server import DAY, Key, Server, code, until
 
 
 class Haven:
@@ -131,21 +42,6 @@ class Haven:
 
     def link(self) -> str:
         return json.loads(self.run("status", "--json").stdout)["link"]["state"]
-
-
-def until(condition, what: str, seconds=40) -> None:
-    end = time.monotonic() + seconds
-    while not condition():
-        if time.monotonic() > end:
-            raise SystemExit(f"ip trust: {what}")
-        time.sleep(0.1)
-
-
-def code(host: str, *keys: Key, expires=300) -> str:
-    """A pairing code as in haven-core/src/link.rs, with the fingerprints of these keys."""
-    body = bytes([1, len(keys)]) + struct.pack("!I", int(time.time()) + expires) + os.urandom(32)
-    body += b"".join(k.fingerprint for k in keys) + host.encode()
-    return "slyy_" + base64.urlsafe_b64encode(body + struct.pack("!I", zlib.crc32(body))).decode().rstrip("=")
 
 
 def code_without_fingerprint(host: str) -> str:
@@ -213,7 +109,7 @@ def main(binary: str) -> None:
             for what, key, *chain in (
                 ("a renewed certificate with the same key", own, own.certificate(), other.certificate()),
                 ("a certificate from the company's own authority", own, own.certificate(**issued)),
-                ("the same with the authority behind it", own, own.certificate(**issued), company.certificate()),
+                ("the same with the authority behind it", own, own.certificate(**issued), company.authority()),
                 ("the next key", following, following.certificate(**issued)),
             ):
                 before = connected()

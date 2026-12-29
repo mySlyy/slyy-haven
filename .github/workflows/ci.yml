@@ -364,6 +364,8 @@ jobs:
           # A check that failed may have left its Haven behind.
           installed="/Applications/Slyy Haven.app"
           [ ! -e "$installed" ] || { "$installed/Contents/MacOS/havend" uninstall || true; rm -rf "$installed"; }
+          # A server at an IP address first, while the Mac knows no authority of the test.
+          scripts/journey_check.py "$volume/Slyy Haven.app" "$client" "$HAVEN_TEAM_ID" window/address address
           scripts/journey_check.py "$volume/Slyy Haven.app" "$client" "$HAVEN_TEAM_ID" window/journey
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

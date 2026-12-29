@@ -15,7 +15,8 @@ window of Mailr.
 It installs Haven for the current user, so it runs only on GitHub's throwaway
 runners and refuses where a Haven is already installed. The program that runs it
 needs the Accessibility permission and sudo without a password.
-usage: scripts/journey_check.py "<Slyy Haven.app>" <MailrClient> <Team ID> <folder for the pictures>
+usage: scripts/journey_check.py "<Slyy Haven.app>" <MailrClient> <Team ID> <folder for the pictures> [address]
+With "address" the server has an IP address and stays unknown to the Mac.
 """
 
 import json
@@ -183,10 +184,11 @@ class Failed(Exception):
 
 def journey(window, open_app, havend, client, server: Server, keys: dict, know) -> None:
     """The steps themselves. `havend` runs a command of the installed Haven, and
-    `know` makes the Mac trust an authority."""
-    address = f"localhost:{server.port}"
+    `know` makes the Mac trust an authority; without it the server has only an
+    address and its key (hub ADR 0018, proposed)."""
+    address = f"{'localhost' if know else '127.0.0.1'}:{server.port}"
     own, following, other, company = (keys[n] for n in ("own", "next", "other", "company"))
-    issued = dict(name="DNS:localhost", issuer=company)
+    issued = dict(name="DNS:localhost,IP:127.0.0.1", issuer=company)
     server.show(own, own.certificate(**issued))
 
     def step(what: str) -> None:
@@ -224,11 +226,15 @@ def journey(window, open_app, havend, client, server: Server, keys: dict, know) 
     refused("a code that has expired", old, "This pairing code has expired", "expired")
     window.click("Use Another Code")
 
-    refused("a server that this Mac does not know", tls.code(address, other), "cannot confirm", "unknown-server")
-    step("the Mac knows the company's authority, but the code is for another key")
-    know(company)
-    window.click("Try Again")
-    window.see("is not the server this code was made for", "wrong-key")
+    for_another_key = tls.code(address, other)
+    if know:
+        refused("a server that this Mac does not know", for_another_key, "cannot confirm", "unknown-server")
+        step("the Mac knows the company's authority, but the code is for another key")
+        know(company)
+        window.click("Try Again")
+        window.see("is not the server this code was made for", "wrong-key")
+    else:
+        refused("a code for another key", for_another_key, "is not the server this code was made for", "wrong-key")
     window.click("Use Another Code")
     count("sent to a server with the wrong key", 0, server.spoken)
 
@@ -344,7 +350,7 @@ def journey(window, open_app, havend, client, server: Server, keys: dict, know) 
         mailr.process.kill()
 
 
-def main(app: str, program: str, team: str, pictures: pathlib.Path) -> None:
+def main(app: str, program: str, team: str, pictures: pathlib.Path, by_address: bool) -> None:
     agent = HOME / "Library/LaunchAgents/ai.slyy.havend.plist"
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("only on a GitHub-hosted runner")
@@ -379,7 +385,8 @@ def main(app: str, program: str, team: str, pictures: pathlib.Path) -> None:
 
     try:
         journey(window, open_app, havend, lambda: Mailr(program, team), server,
-                {n: tls.Key(folder, n) for n in ("own", "next", "other", "company")}, know)
+                {n: tls.Key(folder, n) for n in ("own", "next", "other", "company")},
+                None if by_address else know)
         if any(secret in log.read_text(errors="replace") for secret in ("ppt1.", "pdt1.", "slyy_", CONTRACT)):
             raise Failed("the log contains a credential or a mail")
     except (Failed, SystemExit) as failure:
@@ -396,6 +403,6 @@ def main(app: str, program: str, team: str, pictures: pathlib.Path) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6) or sys.argv[5:] not in ([], ["address"]):
         raise SystemExit(__doc__)
-    main(sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4]))
+    main(sys.argv[1], sys.argv[2], sys.argv[3], pathlib.Path(sys.argv[4]), bool(sys.argv[5:]))
