@@ -17,13 +17,13 @@ mkdir -p "$2"
 pictures="$(cd "$2" && pwd)"
 
 fail() { screencapture -x "$pictures/failed.png" || true; echo "::error::window: $*"; exit 1; }
-# window.applescript <verb> <text>: "see" waits for a text, "click" presses a button.
-window() { osascript "$here/window.applescript" "$@" || fail "cannot $1 '$2'"; }
+window() { "$slyyd/window" "$@" || fail "cannot $1 '$2'"; }
 picture() { sleep 1; screencapture -x "$pictures/$1.png"; }
 
 port=8766
 slyyd="$(mktemp -d)"
 touch "$slyyd/log"
+swiftc "$here/window.swift" -o "$slyyd/window"
 python3 "$here/stand_in_slyyd.py" "$port" "$slyyd" & server=$!
 # The app comes later; what is not there yet is not an error.
 trap 'kill "$server" 2>/dev/null || true; pbcopy </dev/null
