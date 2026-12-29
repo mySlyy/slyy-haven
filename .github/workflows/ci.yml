@@ -112,6 +112,9 @@ jobs:
         run: |
           cargo build -p havend --target aarch64-apple-darwin
           scripts/smoke_debug_havend.py target/aarch64-apple-darwin/debug/havend
+      # The system's TLS and certificate check against servers with their own certificates.
+      - name: Servers at an IP address
+        run: scripts/ip_trust_check.py target/aarch64-apple-darwin/debug/havend
       - uses: actions/upload-artifact@v4
         with:
           name: havend-debug-macos-arm64

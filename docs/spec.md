@@ -74,7 +74,7 @@ Haven talks only to Slyyd, never to `pi` directly.
 | H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |
 | L1 | Pair with Slyyd by QR / code (`ppt1.` → `connection/pair` → `pdt1.` in the OS keystore), roles controller + approver, never the terminal scope (hub ADR 0005, 0007) | Phase 3 |
 | L2 | RACP link: one I/O thread, write queue, `connection/initialize`, 25 s ping, reconnect with backoff, close 4401 → `repair_needed` | Phase 3 |
-| L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only | Phase 3 |
+| L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only. Proposed (hub ADR 0018): at an IP address the pin replaces the public authority, all other checks stay | Phase 3 |
 | M1 | `chat/stream` → RACP `completion/stream` (classes fast, smart; vision / embed error until RACP has them), idempotent, `app` = caller's app key | Phase 3 |
 | M2 | `chat/cancel` → `completion/cancel`; an app's streams are cancelled when it disconnects | Phase 3 |
 | A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | Runs, cancel and app tools done; `assist/confirm` waits for slyyd W1-W3 |
