@@ -25,7 +25,10 @@ port=8766
 slyyd="$(mktemp -d)"
 touch "$slyyd/log"
 python3 "$here/stand_in_slyyd.py" "$port" "$slyyd" & server=$!
-trap 'kill "$server" 2>/dev/null || true; pbcopy </dev/null' EXIT
+# The app comes later; what is not there yet is not an error.
+trap 'kill "$server" 2>/dev/null || true; pbcopy </dev/null
+	pkill -x SlyyHaven || true
+	"$app/Contents/MacOS/havend" uninstall >/dev/null 2>&1 || true; rm -rf "$app"' EXIT
 for _ in $(seq 60); do grep -q ready "$slyyd/log" && break; sleep 0.5; done
 paired() { grep -c '^paired$' "$slyyd/log" || true; }
 
