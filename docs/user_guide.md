@@ -23,7 +23,7 @@ When Haven shows **Connected**, you are done. You can close the window: Haven wo
 
 The first time an app wants to use AI, Slyy Haven opens and asks you. Click **Allow** or **Don’t Allow**.
 
-An app you allow can send what you are working on to your Slyy server. If it also asks for the assistant, the assistant can search and read content in that app to do your tasks. The server answers with the AI service that the person who runs it has chosen; ask them if you want to know which one. Haven passes the content on and does not keep it.
+An app you allow can send what you are working on to your Slyy server. If it also asks for the assistant, the assistant can search and read content in that app to do your tasks. The server may pass it on to an AI service on the internet. The person who runs the server chooses which one; ask them if you want to know. Haven passes the content on and does not keep it.
 
 To change your mind later, open Slyy Haven:
 
@@ -36,7 +36,7 @@ To change your mind later, open Slyy Haven:
 | --- | --- |
 | The pairing code has expired or is not accepted | Ask for a new code. A code works only once. |
 | This code needs a newer version of Haven | Install the current Slyy Haven, then paste the code again. |
-| Haven cannot reach the server | Check your internet connection. Connect to your VPN or company network if you normally need it. Then check System Settings, Privacy & Security, Local Network: Slyy Haven must be on. |
+| Haven cannot reach the server, or shows **Not connected** | Check your internet connection. Connect to your VPN or company network if you normally need it. Then check System Settings, Privacy & Security, Local Network: Slyy Haven must be on. |
 | This Mac cannot confirm that the server is genuine | Do not try to work around it. Click **Copy Details** and send them to the person who runs the server. |
 | This Mac is no longer connected | Somebody removed the Mac at the server. Ask for a new pairing code and click **Connect Again**. |
 | Your server has changed | Ask the person who runs the server whether that is expected before you connect again. |
@@ -47,7 +47,7 @@ Haven reconnects by itself after a network change, after sleep and when the serv
 
 ## Update
 
-Download the new SlyyHaven.dmg, drag Slyy Haven onto Applications, click **Replace**, and open it once. Your connection and your permissions stay.
+Download the new SlyyHaven.dmg. Quit Slyy Haven if its window is open. Drag Slyy Haven onto Applications, click **Replace**, and open it once. Your connection and your permissions stay.
 
 ## Uninstall
 

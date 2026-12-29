@@ -23,7 +23,7 @@ Zeigt Haven **Verbunden**, sind Sie fertig. Sie können das Fenster schließen: 
 
 Möchte eine App zum ersten Mal KI nutzen, öffnet sich Slyy Haven und fragt Sie. Klicken Sie auf **Erlauben** oder **Nicht erlauben**.
 
-Eine erlaubte App kann das, woran Sie arbeiten, an Ihren Slyy-Server senden. Fragt sie auch nach dem Assistenten, kann dieser für Ihre Aufgaben Inhalte in der App suchen und lesen. Der Server antwortet mit dem KI-Dienst, den die Person ausgewählt hat, die ihn betreut. Fragen Sie dort nach, wenn Sie wissen möchten, welcher das ist. Haven leitet die Inhalte weiter und speichert sie nicht.
+Eine erlaubte App kann das, woran Sie arbeiten, an Ihren Slyy-Server senden. Fragt sie auch nach dem Assistenten, kann dieser für Ihre Aufgaben Inhalte in der App suchen und lesen. Der Server kann das an einen KI-Dienst im Internet weitergeben. Welcher das ist, entscheidet die Person, die den Server betreut. Fragen Sie dort nach, wenn Sie es wissen möchten. Haven leitet die Inhalte weiter und speichert sie nicht.
 
 Möchten Sie das später ändern, öffnen Sie Slyy Haven:
 
@@ -36,7 +36,7 @@ Möchten Sie das später ändern, öffnen Sie Slyy Haven:
 | --- | --- |
 | Der Kopplungscode ist abgelaufen oder wird nicht angenommen | Bitten Sie um einen neuen Code. Ein Code gilt nur einmal. |
 | Für diesen Code brauchen Sie eine neuere Version von Haven | Installieren Sie das aktuelle Slyy Haven und setzen Sie den Code noch einmal ein. |
-| Haven erreicht den Server nicht | Prüfen Sie Ihre Internetverbindung. Verbinden Sie sich mit VPN oder Firmennetz, wenn Sie das sonst brauchen. Prüfen Sie dann in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“, ob Slyy Haven eingeschaltet ist. |
+| Haven erreicht den Server nicht oder zeigt **Nicht verbunden** | Prüfen Sie Ihre Internetverbindung. Verbinden Sie sich mit VPN oder Firmennetz, wenn Sie das sonst brauchen. Prüfen Sie dann in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“, ob Slyy Haven eingeschaltet ist. |
 | Dieser Mac kann nicht bestätigen, dass der Server echt ist | Versuchen Sie nicht, das zu umgehen. Klicken Sie auf **Details kopieren** und senden Sie die Details an die Person, die den Server betreut. |
 | Dieser Mac ist nicht mehr verbunden | Jemand hat den Mac am Server entfernt. Bitten Sie um einen neuen Kopplungscode und klicken Sie auf **Erneut verbinden**. |
 | Ihr Server hat sich geändert | Fragen Sie die Person, die den Server betreut, ob das so gewollt ist, bevor Sie sich wieder verbinden. |
@@ -47,7 +47,7 @@ Nach einem Netzwechsel, nach dem Ruhezustand und nach einem Neustart des Servers
 
 ## Aktualisieren
 
-Laden Sie die neue SlyyHaven.dmg, ziehen Sie Slyy Haven auf „Programme“, klicken Sie auf **Ersetzen** und öffnen Sie es einmal. Verbindung und Erlaubnisse bleiben erhalten.
+Laden Sie die neue SlyyHaven.dmg. Beenden Sie Slyy Haven, falls das Fenster offen ist. Ziehen Sie Slyy Haven auf „Programme“, klicken Sie auf **Ersetzen** und öffnen Sie es einmal. Verbindung und Erlaubnisse bleiben erhalten.
 
 ## Deinstallieren
 
