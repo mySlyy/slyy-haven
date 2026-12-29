@@ -1,6 +1,6 @@
 //! Outbound connections: TCP (+ optional HTTPS proxy via CONNECT) + OS TLS.
 
-use crate::tls::Tls;
+use crate::tls::{IsPaired, Tls};
 use haven_core::http::{self, Url};
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -120,8 +120,15 @@ fn proxy_for(host: &str) -> Option<Url> {
 
 /// Connect to `host:port`: TLS (through an HTTPS proxy when one applies), or
 /// plain TCP to loopback only. `read_timeout` bounds the TLS handshake and
-/// every later read: short for checks, long for the Slyyd connection.
-pub fn connect(host: &str, port: u16, tls: bool, read_timeout: Duration) -> io::Result<Conn> {
+/// every later read: short for checks, long for the Slyyd connection. `by_key`
+/// is for `Tls::connect`.
+pub fn connect(
+    host: &str,
+    port: u16,
+    tls: bool,
+    read_timeout: Duration,
+    by_key: Option<IsPaired>,
+) -> io::Result<Conn> {
     if !tls {
         // Plain TCP only for loopback (local development of Slyyd).
         if !matches!(host, "localhost" | "127.0.0.1" | "[::1]") {
@@ -148,7 +155,7 @@ pub fn connect(host: &str, port: u16, tls: bool, read_timeout: Duration) -> io::
             s
         }
     };
-    Ok(Conn::Tls(Box::new(Tls::connect(sock, host)?)))
+    Ok(Conn::Tls(Box::new(Tls::connect(sock, host, by_key)?)))
 }
 
 #[cfg(test)]
