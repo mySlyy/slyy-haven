@@ -21,7 +21,7 @@
 "Pairing code" = "Kopplungscode";
 "Server" = "Server";
 "Valid until" = "Gültig bis";
-"Use Another Code" = "Anderer Code";
+"Use Another Code" = "Anderen Code verwenden";
 "Connect" = "Verbinden";
 "Connecting…" = "Verbindung wird hergestellt …";
 "Cancel" = "Abbrechen";
@@ -32,6 +32,7 @@
 "This code needs a newer version of Haven. Install the current version and paste the code again." = "Für diesen Code brauchen Sie eine neuere Version von Haven. Installieren Sie die aktuelle Version und setzen Sie den Code noch einmal ein.";
 "Haven cannot reach %@. Check your internet connection. If you use a VPN for work, turn it on." = "Haven erreicht %@ nicht. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
 "If the server is in your home or office network, turn on Slyy Haven in System Settings under Privacy & Security, Local Network." = "Steht der Server in Ihrem Netzwerk zu Hause oder im Büro, schalten Sie Slyy Haven in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“ ein.";
+"If that does not help, ask the person who runs your Slyy server." = "Hilft das nicht, fragen Sie die Person, die Ihren Slyy-Server betreut.";
 "This Mac cannot confirm that %@ is genuine, so Haven did not connect. Send the details to the person who runs the server." = "Dieser Mac kann nicht bestätigen, dass %@ echt ist. Haven hat sich deshalb nicht verbunden. Senden Sie die Details an die Person, die den Server betreut.";
 "%@ is not the server this code was made for, so Haven did not connect. Send the details to the person who runs the server." = "Dieser Code wurde nicht für %@ erstellt. Haven hat sich deshalb nicht verbunden. Senden Sie die Details an die Person, die den Server betreut.";
 "Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code." = "Haven konnte seinen Schlüssel nicht im Schlüsselbund speichern. Melden Sie sich am Mac ab und wieder an und bitten Sie um einen neuen Code.";
@@ -47,12 +48,12 @@
 "Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code." = "Ihr Slyy-Server hat diesen Mac entfernt. Um ihn wieder zu verbinden, bitten Sie die Person, die den Server betreut, um einen neuen Kopplungscode.";
 "Your Slyy server has changed" = "Ihr Slyy-Server hat sich geändert";
 "%@ does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code." = "%@ weist sich nicht als der Server aus, mit dem Sie sich verbunden haben. Haven hat die Verbindung deshalb beendet. Fragen Sie die Person, die den Server betreut, ob das so gewollt ist, und bitten Sie um einen neuen Kopplungscode.";
-"Connect Again" = "Erneut verbinden";
+"Enter New Code" = "Neuen Code eingeben";
 
 /* Apps */
 "Apps" = "Apps";
 "Allowed" = "Erlaubt";
-"Allowed, but not on this Mac" = "Erlaubt, aber nicht auf diesem Mac";
+"Allowed, but not installed" = "Erlaubt, aber nicht installiert";
 "Not allowed" = "Nicht erlaubt";
 "Remove Permission" = "Erlaubnis entziehen";
 "Remove permission for %@" = "%@ die Erlaubnis entziehen";
@@ -63,7 +64,7 @@
 
 /* Permission */
 "Allow “%@” to use your Slyy server?" = "Darf „%@“ Ihren Slyy-Server nutzen?";
-"It can send what you are working on to %@ to get AI answers." = "Sie kann das, woran Sie arbeiten, an %@ senden, um KI-Antworten zu erhalten.";
+"It can send what you are working on to %@ to get AI answers." = "Die App kann das, woran Sie arbeiten, an %@ senden, um KI-Antworten zu erhalten.";
 "The assistant on the server can search and read content in this app to do your tasks." = "Der Assistent auf dem Server kann für Ihre Aufgaben Inhalte in dieser App suchen und lesen.";
 "The server may pass it on to an AI service on the internet. The person who runs the server chooses which one." = "Der Server kann das an einen KI-Dienst im Internet weitergeben. Welcher das ist, entscheidet die Person, die den Server betreut.";
 "You can change your decision in Slyy Haven at any time." = "Sie können Ihre Entscheidung in Slyy Haven jederzeit ändern.";
