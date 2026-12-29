@@ -39,7 +39,7 @@ struct ConnectView: View {
                 .accessibilityFocused($isOnProblem)
                 .padding(.top, 16)
                 if shownProblem == .unreachable {
-                    LocalNetworkHint()
+                    UnreachableHint()
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
