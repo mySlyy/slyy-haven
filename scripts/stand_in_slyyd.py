@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stands in for Slyyd in scripts/lifecycle_check.sh: pairs a device and keeps its link.
+"""Stands in for Slyyd in the checks of this folder: pairs a device and keeps its link.
 
 It serves this computer only, takes every pairing code and knows just the calls
 that connect a device. The folder keeps the paired devices, as a server would
@@ -40,6 +40,7 @@ class Slyyd(socketserver.ThreadingTCPServer):
         super().__init__(("127.0.0.1", port), Connection)
         self.devices = folder / "devices"
         self.log = open(folder / "log", "a", encoding="utf-8", buffering=1)
+        self.used = None  # a set, if a code may work only once
         self.open = set()
 
     def tokens(self) -> list:
@@ -65,7 +66,8 @@ class Connection(socketserver.StreamRequestHandler):
             name, _, value = line.partition(":")
             headers[name.lower()] = value.strip()
         token = headers.get("authorization", "").removeprefix("Bearer ")
-        is_pairing = token.startswith("ppt1.")
+        is_pairing = token.startswith("ppt1.") and token not in (self.server.used or ())
+        self.token = token
         known = is_pairing or token in self.server.tokens()
         if not known or headers.get("sec-websocket-protocol") != SUBPROTOCOL:
             self.server.log.write("refused\n")
@@ -108,6 +110,8 @@ class Connection(socketserver.StreamRequestHandler):
                 "deviceToken": self.server.add_device(),
                 "roles": ["controller", "approver"],
             }
+            if self.server.used is not None:
+                self.server.used.add(self.token)
             self.server.log.write("paired\n")
         elif method == "connection/ping":
             reply["result"] = {"ok": True}

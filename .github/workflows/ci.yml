@@ -209,6 +209,23 @@ jobs:
           fi
           scripts/footprint_check.py "$BIN" --idle-max "$HAVEND_MEM_IDLE_KB" --in-use-max "$HAVEND_MEM_IN_USE_KB"
 
+      # Mailr's own code for Haven, from its latest release and without its window,
+      # signed so that the shipped Haven admits it. For the journey check; it stays here.
+      - name: Client for the journey check
+        if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export MAILR="$RUNNER_TEMP/mailr"
+          git clone -q --depth 1 --branch v1.15.7 https://github.com/mySlyy/slyy-mailr "$MAILR"
+          build=(swift build -c release --package-path scripts/mailr_client --scratch-path "$RUNNER_TEMP/client")
+          "${build[@]}"
+          cp "$("${build[@]}" --show-bin-path)/MailrClient" "$RUNNER_TEMP/MailrClient"
+          codesign --force --options runtime --timestamp --sign "Developer ID Application" \
+            --keychain "$RUNNER_TEMP/haven.keychain-db" --identifier ai.slyy.haven.check \
+            --entitlements "$RUNNER_TEMP/havend.entitlements" "$RUNNER_TEMP/MailrClient"
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/MailrClient"
+
       - name: Remove signing keychain
         if: ${{ always() && env.HAS_SIGNING == 'true' }}
         run: |
@@ -307,6 +324,23 @@ jobs:
           hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
           trap 'hdiutil detach "$volume" || true' EXIT
           scripts/window_check.sh "$volume/Slyy Haven.app" window
+
+      # From the disk image to an answer in Mailr, with a server at an IP address.
+      # Runs even if a check before it failed: one run should show everything.
+      - name: Journey check
+        if: ${{ !cancelled() && env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 15
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/volume"
+          hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
+          trap 'hdiutil detach "$volume" || true' EXIT
+          # A check that failed may have left its Haven behind.
+          installed="/Applications/Slyy Haven.app"
+          [ ! -e "$installed" ] || { "$installed/Contents/MacOS/havend" uninstall || true; rm -rf "$installed"; }
+          scripts/journey_check.py "$volume/Slyy Haven.app" "$RUNNER_TEMP/MailrClient" "$HAVEN_TEAM_ID" window/journey
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
