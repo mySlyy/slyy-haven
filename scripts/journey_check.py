@@ -372,7 +372,8 @@ def main(app: str, program: str, team: str, pictures: pathlib.Path) -> None:
 
     def know(authority: tls.Key) -> None:
         known.write_text(authority.authority())
-        # The command of docs/release.md for internal tests.
+        # The command of docs/release.md for internal tests. It stays in effect until the
+        # runner is thrown away: taking it back waits for a password in a dialog.
         subprocess.run(["sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl", "-s", "localhost",
                         "-k", "/Library/Keychains/System.keychain", known], check=True)
 
@@ -386,13 +387,11 @@ def main(app: str, program: str, team: str, pictures: pathlib.Path) -> None:
         print("\n".join(log.read_text(errors="replace").splitlines()[-20:]) if log.exists() else "no log", file=sys.stderr)
         raise SystemExit(f"::error::journey: {failure}")
     finally:
-        subprocess.run(["osascript", "-e", 'quit app id "ai.slyy.haven"'], capture_output=True)
+        subprocess.run(["osascript", "-e", 'quit app id "ai.slyy.haven"'], capture_output=True, timeout=60)
         havend("unpair")
         havend("uninstall")
         shutil.rmtree(APP, ignore_errors=True)
         server.shutdown()
-        if known.exists():
-            subprocess.run(["sudo", "security", "remove-trusted-cert", "-d", known], check=True)
     print("journey: from the disk image to an answer in Mailr, all steps passed")
 
 
