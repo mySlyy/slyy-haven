@@ -49,7 +49,8 @@ def main() -> int:
     a = ap.parse_args()
 
     tmp = tempfile.mkdtemp(prefix="haven-footprint-")
-    env = dict(os.environ, HAVEN_SOCKET=os.path.join(tmp, "h.sock"), HAVEN_DATA_DIR=os.path.join(tmp, "data"))
+    # MallocNanoZone as in the launch agent (install.rs).
+    env = dict(os.environ, MallocNanoZone="0", HAVEN_SOCKET=os.path.join(tmp, "h.sock"), HAVEN_DATA_DIR=os.path.join(tmp, "data"))
     daemon = subprocess.Popen([a.havend, "serve"], env=env, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
