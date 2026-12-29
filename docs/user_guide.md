@@ -29,7 +29,7 @@ An app you allow can send what you are working on to your Slyy server. If it als
 
 To change your mind later, open Slyy Haven:
 
-- **Remove Permission** takes an app's permission away at once. The app itself stays on your Mac.
+- **Remove Permission** takes an app's permission away at once. The app itself stays on your Mac. An app you deleted stays in the list as **Allowed, but not on this Mac** until you do this.
 - **Let It Ask Again** gives an app you refused another chance. Otherwise it cannot ask again for 24 hours.
 
 ## If something does not work
@@ -39,7 +39,7 @@ To change your mind later, open Slyy Haven:
 | The pairing code has expired or is not accepted | Ask for a new code. A code works only once. |
 | This code needs a newer version of Haven | Install the current Slyy Haven, then paste the code again. |
 | Haven cannot reach the server, or shows **Not connected** | Check your internet connection. Connect to your VPN or company network if you normally need it. If the server is in your home or office network, turn on Slyy Haven in System Settings under Privacy & Security, Local Network. |
-| This Mac cannot confirm that the server is genuine | Do not try to work around it. Click **Copy Details** and send them to the person who runs the server. |
+| This Mac cannot confirm that the server is genuine, or it is not the server the code was made for | Do not try to work around it. Click **Copy Details** and send them to the person who runs the server. |
 | This Mac is no longer connected | Somebody removed the Mac at the server. Ask for a new pairing code and click **Connect Again**. |
 | Your Slyy server has changed | Ask the person who runs the server whether that is expected before you connect again. |
 | Haven is turned off | Click **Open Login Items Settings** and turn Slyy Haven on. |

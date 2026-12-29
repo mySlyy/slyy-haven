@@ -38,16 +38,16 @@ struct ConnectView: View {
                 }
                 .accessibilityFocused($isOnProblem)
                 .padding(.top, 16)
-                if problem == .unreachable {
+                if shownProblem == .unreachable {
                     LocalNetworkHint()
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
-                if problem == .untrusted {
+                if shownProblem?.needsServerAdmin == true {
                     // The step that helps; trying again is not a way around it.
                     Button("Copy Details") { haven.copyDetails() }.primary()
                         .padding(.top, 12)
-                } else if problem?.hasDetails == true {
+                } else if shownProblem?.hasDetails == true {
                     Button("Copy Details") { haven.copyDetails() }
                         .buttonStyle(.link)
                         .padding(.top, 8)
@@ -67,7 +67,8 @@ struct ConnectView: View {
                         .keyboardShortcut(.cancelAction)
                 }
                 if needsNewCode {
-                    Button("Use Another Code") { pasted = "" }.primary()
+                    let another = Button("Use Another Code") { pasted = "" }
+                    if shownProblem?.needsServerAdmin == true { another } else { another.primary() }
                 } else if problem == .untrusted {
                     Button("Try Again", action: connect)
                 } else {
@@ -128,9 +129,13 @@ struct ConnectView: View {
 
     private var needsNewCode: Bool { isExpired || problem?.needsNewCode == true }
 
+    /// A code that runs out does not hide what is wrong with the server.
+    private var shownProblem: PairingProblem? {
+        isExpired && problem?.needsServerAdmin != true ? .expired : problem
+    }
+
     private var problemText: LocalizedStringKey? {
-        if isExpired { return PairingProblem.expired.text(host: "") }
-        if let problem { return problem.text(host: code?.host ?? "") }
+        if let shownProblem { return shownProblem.text(host: code?.host ?? "") }
         guard code == nil, !pasted.isEmpty else { return nil }
         return (PairingCode.isForNewerHaven(pasted) ? PairingProblem.newerHaven : .notACode).text(host: "")
     }
@@ -161,6 +166,9 @@ private extension PairingProblem {
         }
     }
 
+    /// Only the person who runs the server can say what is wrong with it.
+    var needsServerAdmin: Bool { self == .untrusted || self == .wrongServer }
+
     /// The person who runs the server can learn something from the details.
     var hasDetails: Bool {
         switch self {
@@ -180,7 +188,7 @@ private extension PairingProblem {
         case .notACode:
             "This is not a complete pairing code. Copy the whole text you received and paste it again."
         case .newerHaven:
-            "This code needs a newer version of Haven. Update Haven and paste the code again."
+            "This code needs a newer version of Haven. Install the current version and paste the code again."
         case .unreachable:
             "Haven cannot reach \(host). Check your internet connection. If you use a VPN for work, turn it on."
         case .untrusted:
