@@ -140,32 +140,43 @@ HAVEN_SOCKET=/tmp/h.sock target/release/havend doctor
 HAVEN_SOCKET=/tmp/h.sock target/release/havend config slyyd vm.example.com:7443   # dev override
 ```
 
-Stable Rust only. The release profile (`opt-level="z"`, fat LTO, `panic="abort"`, strip)
-is part of the size budget; do not change it without a size note.
+The release profile (`opt-level="z"`, fat LTO, `panic="abort"`, strip) is part of the size
+budget; do not change it without a size note. What ships comes from `scripts/build-macos.sh`,
+which compiles the standard library along ([Size](#size)).
 
 ## Size
 
-| Build | havend | Note |
-| --- | --- | --- |
-| macOS arm64, stable | 447 KB (458,144 B) unsigned, 466 KB signed | 2026-12-05, phase 3, no tray |
+The download has to stay below 250,000 bytes. Measured on the signed files of 0.3.2 on 2026-12-29:
 
-History (Linux x86-64, dropped with hub ADR 0011): 461 KB before phase 3, 532 KB with the RACP link,
-500 KB after dropping float code from the JSON codec.
+| | Bytes | Before (0.3.0) | Gate in CI |
+| --- | --- | --- | --- |
+| Disk image | 245,674 | 564,743 | 250,000 (`DMG_LIMIT`) |
+| `havend` | 248,272 | 510,960 | 250,000 (`HAVEND_LIMIT`) |
+| App on disk: `havend`, window (346,864), icon (18,784), texts | 628,915 | 1,016,847 | 665,600 (`APP_LIMIT`) |
 
-The build plan assumed 120 KB for the Rust std base; stable Rust measures ~280 KB (`opt-level="z"`
-is already the smallest; `"s"` is +10 KB). Haven's own code is ~167 KB (socket, JSON, HTTP,
-TLS glue, identity, grants). On macOS `havend` sits in `Slyy Haven.app`, whose gate is 1.1 MB (`APP_LIMIT`); gate for `havend` 512 KB; hard maximum 550 KB (decision 2026-12-05).
+**The installed app is above 250 KB.** It holds two programs, and the window alone is larger than that. What would bring it below, each a decision of its own: `havend` without a window, or a window written with AppKit in Objective-C instead of SwiftUI.
+
+What makes the difference:
+
+- **Standard library compiled along** (`-Zbuild-std`, `optimize_for_size`, `-Cpanic=immediate-abort`). With the precompiled one `havend` is 250 KB larger; among other things it brings the code that prints backtraces. The compiler is a pinned stable release; Cargo offers this option only with `RUSTC_BOOTSTRAP=1`. A panic still ends `havend`, launchd still starts it again and macOS still writes a crash report, but `havend.log` no longer has the message of the panic. `cargo build --release` works without all this and gives a program that behaves the same.
+- **Room for the signature.** `codesign` reserves 18,000 bytes for a signature of 9,061. `SIGNATURE_SIZE` says 9,216. Signing fails if that ever becomes too small.
+- **Checksums in the signature** for pages of 16 KB, the size Apple silicon uses, instead of 4 KB.
+- **Tables nobody reads**: function starts and exported symbols in both programs, Swift's symbols in the window.
+- **Icon** with 64 colours and without the 1024-pixel size; the largest previews use the one with 512.
+- **Disk image** without an icon of its own.
+
+The size of a macOS program moves in steps of 16 KB, because its parts begin on page boundaries. Compare `size -m` (`__text`) for the real cost of a change.
+Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
 
 ## Memory
 
-`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use. CI gates on the signed binary with `scripts/footprint_check.py`: idle `HAVEND_MEM_IDLE_KB` 2 MB, in use (after 5 app connections) `HAVEND_MEM_IN_USE_KB` 2.3 MB, because GitHub's macOS runner measures ~0.25–0.5 MB above a Mac (2026-12-05: Mac 1.46 MB idle / 1.65 MB in use; CI 1.7 / 2.18 MB).
+`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use. CI gates on the signed binary with `scripts/footprint_check.py`: idle `HAVEND_MEM_IDLE_KB`, in use (after 5 app connections) `HAVEND_MEM_IN_USE_KB`. On GitHub's macOS 15 runner it is 1,393 KB idle and 1,569 KB in use (0.3.0: 1,713 and 2,161). A Mac shows 0.25 to 0.5 MB less (2026-12-05).
 
-Where it goes: ~0.5 MB is loading Security + CoreFoundation alone (a sleeping Rust binary: 944 KB plain, 1440 KB with both linked); havend's own code adds little. After many connections memory levels off (~1.9 MB after 100 on a Mac): freed blocks kept in malloc's per-CPU caches, not a leak (live heap constant at ~80 KB). Not measured yet: paired with an active Slyyd link (TLS).
+Almost all of it belongs to macOS. A process that does nothing but sleep takes 913 KB there, and 1,601 KB once Security and CoreFoundation are loaded, which TLS, the Keychain and the signature check need. So 250 KB of memory cannot be reached. Those two were measured with malloc's nano zone, which reserves memory for programs with many small blocks. The launch agent turns it off (`MallocNanoZone=0`), and `havend` takes 0.2 MB less.
+
+After many connections memory levels off (~1.9 MB after 100 on a Mac): freed blocks kept in malloc's per-CPU caches, not a leak (live heap constant at ~80 KB). Not measured yet: paired with an active Slyyd link (TLS).
 
 The code-signature check of a connecting app runs in a child process (`havend verify-peer <audit token>`, `peer.rs` `isolated_identity`): one Developer ID check (Security framework, certificate chain) used to leave ~2 MB of dirty heap in the daemon for good (3.5–4.2 MB in use); now that memory leaves with the child. Cost: one short process per connecting app. Fails closed: spawn error, 5 s timeout or bad output = unverified (refused with a Team ID). The child's answer is hex-encoded, since the peer chooses its own identifier. The CLI checks only the daemon's uid (`identify_uid`), no child.
-
-CI fails when `havend` exceeds its phase budget (`HAVEND_LIMIT` in `.github/workflows/ci.yml`). macOS arm64 file size moves in 16 KB steps (Mach-O segments are page-aligned): 560 B more code (isolated signature check) crossed a page and showed as +16 KB; compare `size -m` (`__text`) for the real cost.
-Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
 
 ## Layout
 
@@ -175,7 +186,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `macos/`: the Slyy Haven app: `HavenSetup` (logic, no UI, tested on Linux too), `SlyyHaven` (SwiftUI)
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`, `ws`); nightly only for fuzzing
 - `packaging/macos/havend.entitlements` — signing entitlements: the app group `<TeamID>.ai.slyy`, where the socket lives and which sandboxed Slyy apps share. Nothing else: no JIT, no unsigned memory. No comments in it, they would become part of the signature
-- `packaging/macos/Info.plist`, `scripts/bundle-macos.sh`, `scripts/dmg-macos.sh`, `scripts/notarize.sh`: app bundle, disk image, notarization
+- `packaging/macos/Info.plist`, `scripts/build-macos.sh`, `scripts/bundle-macos.sh`, `scripts/dmg-macos.sh`, `scripts/notarize.sh`: programs, app bundle, disk image, notarization
 - `scripts/size-check.sh` — byte budget gate
 - `scripts/lifecycle_check.sh`: upgrade, crash, login, repair, rollback and uninstall on a GitHub-hosted runner
 - `scripts/window_check.sh`, `scripts/window.swift`: setup, pairing, permissions and trouble in the real window, used the way VoiceOver uses it
@@ -206,8 +217,8 @@ Users: [`docs/user_guide.md`](docs/user_guide.md), [Deutsch](docs/user_guide.de.
 
 ```sh
 HAVEND_BIN=$PWD/target/debug/havend swift test --package-path macos    # logic; HAVEND_BIN adds the tests against havend
-swift build -c release --package-path macos --product SlyyHaven --arch arm64 -Xswiftc -Osize
-scripts/bundle-macos.sh target/release/havend macos/.build/arm64-apple-macosx/release/SlyyHaven dist
+scripts/build-macos.sh
+scripts/bundle-macos.sh target/aarch64-apple-darwin/release/havend macos/.build/arm64-apple-macosx/release/SlyyHaven dist
 ```
 
 ## Release

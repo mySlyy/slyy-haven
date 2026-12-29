@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The disk image users download: the app and a link to Applications, side by
-# side in one window. HFS+ because an empty APFS volume is already larger.
+# side in one window.
 # usage: scripts/dmg-macos.sh "<Slyy Haven.app>" <output.dmg>
 set -euo pipefail
 app="$1" dmg="$2"

@@ -8,8 +8,8 @@ edition = "2021"
 license = "MIT"
 publish = false
 
-# Size is a requirement: <= 1 MB installed per arch (soft cap; CI fails above 1.1 MB).
-# Stable Rust only: no build-std, no nightly flags.
+# Size is a requirement: the download stays below 250,000 bytes (README, Size).
+# scripts/build-macos.sh adds what a profile cannot say.
 [profile.release]
 opt-level = "z"
 lto = "fat"
