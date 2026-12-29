@@ -137,7 +137,7 @@ def until(condition, what: str, seconds=40) -> None:
     end = time.monotonic() + seconds
     while not condition():
         if time.monotonic() > end:
-            raise SystemExit(f"ip trust: {what}")
+            raise SystemExit(what)
         time.sleep(0.1)
 
 
