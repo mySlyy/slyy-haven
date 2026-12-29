@@ -60,12 +60,12 @@ struct ContentView: View {
         } else if status.link == .revoked {
             Message("This Mac is no longer connected", symbol: "xmark.circle",
                     text: "Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code.") {
-                Button("Connect Again") { isChangingServer = true }.primary()
+                Button("Enter New Code") { isChangingServer = true }.primary()
             }
         } else if status.link == .repairNeeded {
             Message("Your Slyy server has changed", symbol: "exclamationmark.shield",
                     text: "\(status.host ?? "") does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code.") {
-                Button("Connect Again") { isChangingServer = true }.primary()
+                Button("Enter New Code") { isChangingServer = true }.primary()
             }
         } else if let request = status.requests.first {
             RequestView(request: request, host: status.host ?? "")
@@ -98,13 +98,14 @@ extension View {
     }
 }
 
-/// Since macOS 15 the user can deny an app the local network, and nothing else
-/// on the Mac explains why a server in the same building cannot be reached.
-struct LocalNetworkHint: View {
+/// What to do when the server cannot be reached. Since macOS 15 the user can deny
+/// an app the local network, and nothing else on the Mac explains that.
+struct UnreachableHint: View {
     var body: some View {
         if #available(macOS 15, *) {
             Text("If the server is in your home or office network, turn on Slyy Haven in System Settings under Privacy & Security, Local Network.")
         }
+        Text("If that does not help, ask the person who runs your Slyy server.")
     }
 }
 

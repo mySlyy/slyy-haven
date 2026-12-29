@@ -26,7 +26,7 @@ struct OverviewView: View {
                 if isStruggling {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on.")
-                        LocalNetworkHint()
+                        UnreachableHint()
                     }
                     .foregroundStyle(.secondary)
                 }
@@ -40,7 +40,7 @@ struct OverviewView: View {
                     } title: {
                         Text(verbatim: app.displayName)
                     } subtitle: {
-                        Text(app.access.isEmpty ? "Not allowed" : app.isMissing ? "Allowed, but not on this Mac" : "Allowed")
+                        Text(app.access.isEmpty ? "Not allowed" : app.isMissing ? "Allowed, but not installed" : "Allowed")
                     } action: {
                         Button(app.access.isEmpty ? "Let It Ask Again" : "Remove Permission") {
                             haven.perform { try await $0.forget(app) }
