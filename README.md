@@ -174,7 +174,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS, keystore, RACP link (`link.rs`)
 - `macos/`: the Slyy Haven app: `HavenSetup` (logic, no UI, tested on Linux too), `SlyyHaven` (SwiftUI)
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`, `ws`); nightly only for fuzzing
-- `packaging/macos/havend.entitlements` — signing entitlements (app group `<TeamID>.ai.slyy`)
+- `packaging/macos/havend.entitlements` — signing entitlements: the app group `<TeamID>.ai.slyy`, where the socket lives and which sandboxed Slyy apps share. Nothing else: no JIT, no unsigned memory. No comments in it, they would become part of the signature
 - `packaging/macos/Info.plist`, `scripts/bundle-macos.sh`, `scripts/dmg-macos.sh`, `scripts/notarize.sh`: app bundle, disk image, notarization
 - `scripts/size-check.sh` — byte budget gate
 - `scripts/lifecycle_check.sh`: upgrade, crash, login, repair, rollback and uninstall on a GitHub-hosted runner
