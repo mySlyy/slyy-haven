@@ -30,8 +30,9 @@ Never delete a published release. Mark a bad one as pre-release, so that `latest
 
 ## What the DART needs
 
-Haven trusts a server only if macOS trusts its certificate for that host name and, when the pairing code carries pins, if the key matches (hub ADR 0005). There is no switch to skip this, and the app does not install certificates.
+Haven trusts a server with a name only if macOS trusts its certificate for that name and, when the pairing code carries pins, if the key matches (hub ADR 0005). There is no switch to skip this, and the app does not install certificates.
 
+- **IP address.** *Proposed, hub ADR 0018.* The DART makes its own key and certificate, and the pairing code carries the fingerprint of the key. Haven accepts the server only with that key; macOS still checks the address, the dates and the purpose of the certificate. At most 825 days, for server use, with the address as subject alternative name. A code without a fingerprint does not work with such a certificate.
 - **Production.** A certificate from a public certificate authority for the DART's own DNS name. Nothing has to be done on the Mac. A DART that cannot be reached from the internet can get one through the DNS-01 challenge.
 - **Company certificate authority.** The company's device management installs its root certificate on the Macs. Users do nothing.
 - **Development.** A self-signed certificate has to be trusted by hand on the test Mac, in the Keychain. That is for test machines only and never part of instructions to users.

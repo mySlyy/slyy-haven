@@ -72,6 +72,10 @@ not retriable). Bad params: `-32602`, message names the field.
   `SecCertificateCopyKey`, SPKI rebuilt for EC P-256/P-384 and RSA). No match: no token is sent, state `repair_needed`, no retries until
   paired again; never a WebPKI-only fallback. A code without pins (today's desktop QR) pairs with
   WebPKI only and `link/status` says `spki_pinned:false`.
+- **Trust at an IP address** (proposed, hub ADR 0018). With a pin in the code, the pin takes the place of the
+  public authorities: the handshake stops at the server's certificate, its key must match a pin, and the OS then
+  checks address, dates and purpose with that one certificate as the only anchor. `scripts/ip_trust_check.py`
+  runs this against real servers in macOS CI.
 - **Link.** One I/O thread owns the WebSocket (RFC 6455 client in `haven-core/src/ws.rs`, bearer
   in the `Authorization` header only, subprotocol `pi-racp.v1.jsonrpc`, masked frames, 4 MiB
   message cap). Apps never touch it: requests are queued and the thread is woken through a pipe;
