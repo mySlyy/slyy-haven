@@ -11,6 +11,8 @@ struct ConnectView: View {
     @State var pasted = ""
     @State var problem: PairingProblem?
     @State private var isConnecting = false
+    /// Moves on when the code runs out, so that the window says so by itself.
+    @State private var now = Date()
     @AccessibilityFocusState private var isOnProblem: Bool
 
     private var code: PairingCode? { PairingCode(pasted) }
@@ -52,30 +54,38 @@ struct ConnectView: View {
                 if isConnecting {
                     ProgressView().controlSize(.small)
                     Text("Connecting…").foregroundStyle(.secondary)
-                } else if code != nil {
+                } else if code != nil, !needsNewCode {
                     Button("Use Another Code") { pasted = "" }
-                        .keyboardShortcut(needsNewCode ? .defaultAction : nil)
                 }
                 Spacer()
                 if let cancel {
                     Button("Cancel", action: cancel)
                         .keyboardShortcut(.cancelAction)
                 }
-                Button("Connect", action: connect)
-                    .keyboardShortcut(needsNewCode ? nil : .defaultAction)
-                    .disabled(code == nil || needsNewCode)
+                if needsNewCode {
+                    Button("Use Another Code") { pasted = "" }.primary()
+                } else {
+                    Button(problem == nil ? "Connect" : "Try Again", action: connect)
+                        .primary()
+                        .disabled(code == nil)
+                }
             }
             .controlSize(.large)
         }
         .disabled(isConnecting)
         .padding(28)
         .onChange(of: pasted) { _ in problem = nil }
+        .task(id: code?.expires) {
+            guard let expires = code?.expires, expires > Date() else { return }
+            try? await Task.sleep(for: .seconds(expires.timeIntervalSinceNow))
+            now = Date()
+        }
     }
 
     private var input: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             TextField("Pairing code", text: $pasted, axis: .vertical)
-                .lineLimit(1...4)
+                .lineLimit(3, reservesSpace: true)
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospaced())
                 .autocorrectionDisabled()
@@ -108,7 +118,7 @@ struct ConnectView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var isExpired: Bool { code.map { $0.expires <= Date() } ?? false }
+    private var isExpired: Bool { code.map { $0.expires <= max(now, Date()) } ?? false }
 
     private var needsNewCode: Bool { isExpired || problem?.needsNewCode == true }
 

@@ -21,7 +21,7 @@
 "Pairing code" = "Kopplungscode";
 "Server" = "Server";
 "Valid until" = "Gültig bis";
-"Use Another Code" = "Anderen Code verwenden";
+"Use Another Code" = "Code ändern";
 "Connect" = "Verbinden";
 "Connecting…" = "Verbindung wird hergestellt …";
 "Cancel" = "Abbrechen";
@@ -40,6 +40,7 @@
 /* Connection */
 "Slyy server" = "Slyy-Server";
 "Connected" = "Verbunden";
+"Not connected" = "Nicht verbunden";
 "Change…" = "Ändern …";
 "Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on." = "Haven versucht es weiter. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
 "This Mac is no longer connected" = "Dieser Mac ist nicht mehr verbunden";
@@ -51,19 +52,20 @@
 /* Apps */
 "Apps" = "Apps";
 "Allowed" = "Erlaubt";
+"Allowed, but not on this Mac" = "Erlaubt, aber nicht auf diesem Mac";
 "Not allowed" = "Nicht erlaubt";
 "Remove" = "Entfernen";
 "Remove %@" = "%@ entfernen";
 "Let It Ask Again" = "Erneut fragen lassen";
 "Let %@ ask again" = "%@ erneut fragen lassen";
 "No apps yet. Open Slyy Mailr and use one of its AI features. Haven then asks you here." = "Noch keine Apps. Öffnen Sie Slyy Mailr und nutzen Sie dort eine KI-Funktion. Haven fragt Sie dann hier.";
-"You can close this window. Haven keeps working in the background." = "Sie können dieses Fenster schließen. Haven arbeitet im Hintergrund weiter.";
+"Haven keeps working when you close this window. To disconnect or uninstall it, use the Slyy Haven menu at the top of the screen." = "Haven arbeitet weiter, wenn Sie dieses Fenster schließen. Trennen oder deinstallieren können Sie es oben im Menü „Slyy Haven“.";
 
 /* Permission */
 "Allow “%@” to use your Slyy server?" = "Darf „%@“ Ihren Slyy-Server nutzen?";
 "It can send what you are working on to %@ to get AI answers." = "Sie kann das, woran Sie arbeiten, an %@ senden, um KI-Antworten zu erhalten.";
 "The assistant on the server can search and read content in this app to do your tasks." = "Der Assistent auf dem Server kann für Ihre Aufgaben Inhalte in dieser App suchen und lesen.";
-"The server uses the AI service chosen by the person who runs it." = "Der Server nutzt den KI-Dienst, den die Person ausgewählt hat, die ihn betreut.";
+"The server may pass it on to an AI service on the internet. The person who runs the server chooses which one." = "Der Server kann das an einen KI-Dienst im Internet weitergeben. Welcher das ist, entscheidet die Person, die den Server betreut.";
 "You can change your decision in Slyy Haven at any time." = "Sie können Ihre Entscheidung in Slyy Haven jederzeit ändern.";
 "Verified Slyy app" = "Geprüfte Slyy-App";
 "Not a verified app (%@)" = "Keine geprüfte App (%@)";

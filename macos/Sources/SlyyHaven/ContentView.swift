@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     static let width: CGFloat = 480
-    static let height: CGFloat = 420
+    static let height: CGFloat = 440
 
     @EnvironmentObject private var haven: Haven
     @State private var isChangingServer = false
@@ -29,27 +29,23 @@ struct ContentView: View {
         case .moveToApplications:
             Message("Move Slyy Haven to Applications",
                     text: "Drag Slyy Haven into your Applications folder, then open it from there.") {
-                Button("Open Applications Folder") { haven.openApplications() }
-                    .keyboardShortcut(.defaultAction)
+                Button("Open Applications Folder") { haven.openApplications() }.primary()
             }
         case .welcome:
             Message("Welcome to Slyy Haven",
                     text: "Haven lets the apps on this Mac use AI on your own Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in.") {
-                Button("Set Up Haven") { Task { await haven.model.setUp() } }
-                    .keyboardShortcut(.defaultAction)
+                Button("Set Up Haven") { Task { await haven.model.setUp() } }.primary()
             }
         case .setUpFailed:
             Message("Haven could not start", symbol: "exclamationmark.triangle",
                     text: "Try again. If it still does not work, restart your Mac and open Slyy Haven once more.") {
                 Button("Copy Details") { haven.copyDetails() }
-                Button("Try Again") { Task { await haven.model.setUp() } }
-                    .keyboardShortcut(.defaultAction)
+                Button("Try Again") { Task { await haven.model.setUp() } }.primary()
             }
         case .turnedOff:
             Message("Haven is turned off", symbol: "power",
                     text: "Turn it on again in the Login Items settings. Slyy Haven is in the list of apps that may work in the background.") {
-                Button("Open Login Items Settings") { haven.openLoginItems() }
-                    .keyboardShortcut(.defaultAction)
+                Button("Open Login Items Settings") { haven.openLoginItems() }.primary()
             }
         case .running(let status):
             running(status)
@@ -64,14 +60,12 @@ struct ContentView: View {
         } else if status.link == .revoked {
             Message("This Mac is no longer connected", symbol: "xmark.circle",
                     text: "Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code.") {
-                Button("Connect Again") { isChangingServer = true }
-                    .keyboardShortcut(.defaultAction)
+                Button("Connect Again") { isChangingServer = true }.primary()
             }
         } else if status.link == .repairNeeded {
             Message("Your server has changed", symbol: "exclamationmark.shield",
                     text: "\(status.host ?? "") does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code.") {
-                Button("Connect Again") { isChangingServer = true }
-                    .keyboardShortcut(.defaultAction)
+                Button("Connect Again") { isChangingServer = true }.primary()
             }
         } else if let request = status.requests.first {
             RequestView(request: request, host: status.host ?? "")
@@ -93,6 +87,11 @@ struct ContentView: View {
 }
 
 extension View {
+    /// The button that leads on: it stands out, and Return presses it.
+    func primary() -> some View {
+        buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+    }
+
     /// Takes the whole window, which never gets smaller than the first screen.
     func fillsWindow() -> some View {
         frame(minWidth: ContentView.width, maxWidth: .infinity, minHeight: ContentView.height, maxHeight: .infinity)
