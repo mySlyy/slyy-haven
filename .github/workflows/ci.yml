@@ -237,16 +237,17 @@ jobs:
           ditto "$APP" "$copy"
           cp "$(swift build --package-path macos --scratch-path "$RUNNER_TEMP/snapshots" --show-bin-path)/SlyyHaven" "$copy/Contents/MacOS/"
           codesign --force --sign - "$copy"
-          for language in en de; do
+          for locale in en_US de_DE; do
+            language="${locale%_*}"
             mkdir -p "screens/$language"
-            "$copy/Contents/MacOS/SlyyHaven" "$PWD/screens/$language" -AppleLanguages "($language)"
+            "$copy/Contents/MacOS/SlyyHaven" "$PWD/screens/$language" -AppleLanguages "($language)" -AppleLocale "$locale"
           done
           "$register" -u "$copy" "$apps/"*.app || true
           rm -rf "$copy" "$apps"
 
       # The disk image as a user gets it, installed into the runner's login session:
       # upgrade from the released and paired 0.1.0, server away, crash, login, repair,
-      # rollback, removal by the server, new pairing, uninstall.
+      # rollback, removal by the server, new pairing, uninstall, installing again.
       # Never on the self-hosted Mac, where somebody's own Haven may be installed.
       - name: Lifecycle check
         if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
@@ -290,3 +291,22 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.dmg.sha256
+
+      # The same app, set up and connected with its own window: mouse, keyboard and
+      # clipboard as a user has them. Last, so that the artifacts above exist anyway.
+      - name: Window check
+        if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/volume"
+          hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
+          trap 'hdiutil detach "$volume" || true' EXIT
+          scripts/window_check.sh "$volume/Slyy Haven.app" window
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: slyy-haven-window
+          path: window
+          if-no-files-found: ignore

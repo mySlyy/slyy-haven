@@ -5,8 +5,8 @@ What ships is `slyy-haven-<version>-mac-apple-silicon.dmg`: one signed, notarize
 ## Checklist
 
 1. Version in `Cargo.toml` (the app takes it from there), `cargo update --workspace` in the root and in `fuzz/`, commit `release: <version>`.
-2. The CI run of that commit is green, including **Lifecycle check** (runs only on GitHub-hosted runners, so not while `SLYY_MACOS_RUNNER` points at the self-hosted Mac).
-3. Look at the artifact `slyy-haven-screens`: every screen, English and German, light and dark.
+2. The CI run of that commit is green, including **Lifecycle check** and **Window check** (they run only on GitHub-hosted runners, so not while `SLYY_MACOS_RUNNER` points at the self-hosted Mac).
+3. Look at the artifacts `slyy-haven-screens` (every screen, English and German, light and dark, plain and Retina) and `slyy-haven-window` (setup and pairing in the running app).
 4. Try the artifact `slyy-haven-mac-apple-silicon` on a real Mac that has never had Haven, with a standard (not admin) account if possible. Transfer it so that macOS treats it as a download (browser, AirDrop):
    - [ ] opens without a Gatekeeper warning beyond "downloaded from the internet"
    - [ ] opened from the disk image, it asks to be moved to Applications

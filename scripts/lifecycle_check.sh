@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Take a signed Slyy Haven through its life on a real macOS login session:
 # upgrade from an older paired havend, server and network trouble, crash, login,
-# repair, rollback, uninstall. The device key is in the real login keychain; the
+# repair, rollback, uninstall, installing again. The device key is in the real login keychain; the
 # server is scripts/stand_in_slyyd.py.
 #
 # It installs Haven for the current user, so it runs only on GitHub's
@@ -112,6 +112,19 @@ echo broken > "$agent"
 expect "version after the repair" "$version" "$(running)"
 still_paired "after the repair"
 
+step "setting up twice changes nothing"
+"$havend" install
+"$havend" install
+still_paired "after setting up twice"
+
+step "the app is deleted without uninstalling, and put back"
+launchctl bootout "$label"
+rm -rf "$app"
+ditto "$1" "$app"
+"$havend" install
+expect "version after putting the app back" "$version" "$(running)"
+still_paired "after putting the app back"
+
 step "rollback to the older Haven and forward again"
 connections="$(seen connected)"
 "$2" install
@@ -130,6 +143,9 @@ printf '%s' "$code" | "$havend" pair -
 wait_link "after the new pairing" connected
 expect "pairings" 2 "$(seen paired)"
 
+step "no code and no device key in the log"
+grep -E 'p[pd]t1\.|slyy_' "$HOME/Library/Logs/Slyy Haven/havend.log" && fail "the log contains a credential"
+
 step "uninstall"
 "$havend" unpair
 expect "link after disconnecting" unpaired "$(link)"
@@ -138,5 +154,15 @@ in_keychain && fail "the device key stays in the keychain"
 [ ! -e "$agent" ] && [ ! -e "$data/bin" ] || fail "files stay behind"
 launchctl print "$label" >/dev/null 2>&1 && fail "the agent is still loaded"
 pgrep -x havend && fail "havend still runs"
+rm -rf "$app" "$data" "$HOME/Library/Logs/Slyy Haven"
+
+step "installing again starts from the beginning"
+ditto "$1" "$app"
+"$havend" install
+expect "link after installing again" unpaired "$(link)"
+printf '%s' "$code" | "$havend" pair -
+wait_link "after installing again" connected
+"$havend" unpair
+"$havend" uninstall
 rm -rf "$app" "$data" "$HOME/Library/Logs/Slyy Haven" "$slyyd"
 echo "lifecycle: all steps passed" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
