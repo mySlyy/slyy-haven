@@ -154,7 +154,7 @@ The download has to stay below 250,000 bytes. Measured on the signed files of 0.
 | `havend` | 248,272 | 510,960 | 250,000 (`HAVEND_LIMIT`) |
 | App on disk: `havend`, window (346,864), icon (18,784), texts | 628,915 | 1,016,847 | 665,600 (`APP_LIMIT`) |
 
-**The installed app is above 250 KB.** It holds two programs, and the window alone is larger than that. What would bring it below, each a decision of its own: `havend` without a window, or a window written with AppKit in Objective-C instead of SwiftUI.
+**The installed app is above 250 KB.** It holds two programs, and `havend` alone takes 248 KB of them. Only `havend` without a window would be below. A window written with AppKit in Objective-C would be smaller than the one in SwiftUI, but not small enough: an empty one already has 51 KB.
 
 What makes the difference:
 
