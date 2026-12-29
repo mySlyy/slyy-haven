@@ -178,6 +178,8 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `packaging/macos/Info.plist`, `scripts/bundle-macos.sh`, `scripts/dmg-macos.sh`, `scripts/notarize.sh`: app bundle, disk image, notarization
 - `scripts/size-check.sh` — byte budget gate
 - `scripts/lifecycle_check.sh`: upgrade, crash, login, repair, rollback and uninstall on a GitHub-hosted runner
+- `scripts/window_check.sh`, `scripts/window.swift`: setup, pairing, permissions and trouble in the real window, used the way VoiceOver uses it
+- `scripts/journey_check.py`: from the disk image to an answer in Mailr, with `scripts/tls_server.py` (a TLS server with certificates of every kind), `scripts/stand_in_slyyd.py` (a stand-in for Slyyd) and `scripts/mailr_client/` (Mailr's own client code)
 - `scripts/check_strings.py`: every text of the app has a German translation
 - `scripts/make_icon.py`: draws the app icon
 - `scripts/footprint_check.py` — memory gate (idle) + round trip with the CLI, on the shipped binary
