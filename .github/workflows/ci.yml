@@ -119,6 +119,27 @@ jobs:
       - name: Build the app
         run: swift build -c release --package-path macos --product SlyyHaven --arch arm64 -Xswiftc -Osize
 
+      # Mailr's own code for Haven, from its release 1.15.7 and without its window, for
+      # the journey check. Built before the signing certificate is on the machine, from
+      # one fixed commit. It is signed later, deleted after the check and never uploaded.
+      # If this fails, the journey check says so.
+      - name: Client for the journey check
+        if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        continue-on-error: true
+        env:
+          MAILR_COMMIT: e84505f6ff94fe121883bf48ffcf7a1f3372b536
+        run: |
+          set -euo pipefail
+          export MAILR="$RUNNER_TEMP/mailr"
+          git init -q "$MAILR"
+          git -C "$MAILR" fetch -q --depth 1 https://github.com/mySlyy/slyy-mailr "$MAILR_COMMIT"
+          git -C "$MAILR" checkout -q --detach FETCH_HEAD
+          [ "$(git -C "$MAILR" rev-parse HEAD)" = "$MAILR_COMMIT" ]
+          build=(swift build -c release --package-path scripts/mailr_client --scratch-path "$RUNNER_TEMP/client-build")
+          "${build[@]}"
+          mkdir -p "$RUNNER_TEMP/client"
+          cp "$("${build[@]}" --show-bin-path)/MailrClient" "$RUNNER_TEMP/client/"
+
       # Developer ID signature (hardened runtime, app-group entitlement for the
       # socket's container), checked against the Team ID compiled into havend.
       # Runs only when the secrets exist (README: Release signing).
@@ -205,6 +226,18 @@ jobs:
             echo "::notice::Team ID set but no signing secrets: unsigned build would refuse its CLI; skipped"; exit 0
           fi
           scripts/footprint_check.py "$BIN" --idle-max "$HAVEND_MEM_IDLE_KB" --in-use-max "$HAVEND_MEM_IN_USE_KB"
+
+      - name: Sign the client for the journey check
+        if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          built="$RUNNER_TEMP/client/MailrClient"
+          codesign --force --options runtime --timestamp --sign "Developer ID Application" \
+            --keychain "$RUNNER_TEMP/haven.keychain-db" --identifier ai.slyy.haven.check \
+            --entitlements "$RUNNER_TEMP/havend.entitlements" "$built"
+          codesign --verify --strict --verbose=2 "$built"
+          mv "$built" "$RUNNER_TEMP/MailrClient"
 
       - name: Remove signing keychain
         if: ${{ always() && env.HAS_SIGNING == 'true' }}
@@ -304,6 +337,25 @@ jobs:
           hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
           trap 'hdiutil detach "$volume" || true' EXIT
           scripts/window_check.sh "$volume/Slyy Haven.app" window
+
+      # From the disk image to an answer in Mailr, through the system's certificate check.
+      # Runs even if a check before it failed: one run should show everything.
+      - name: Journey check
+        if: ${{ !cancelled() && env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 15
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          client="$RUNNER_TEMP/MailrClient"
+          [ -x "$client" ] || { echo "::error::the client for the journey check was not built or not signed"; exit 1; }
+          volume="$RUNNER_TEMP/volume"
+          trap 'rm -f "$client"; hdiutil detach "$volume" || true' EXIT
+          hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
+          # A check that failed may have left its Haven behind.
+          installed="/Applications/Slyy Haven.app"
+          [ ! -e "$installed" ] || { "$installed/Contents/MacOS/havend" uninstall || true; rm -rf "$installed"; }
+          scripts/journey_check.py "$volume/Slyy Haven.app" "$client" "$HAVEN_TEAM_ID" window/journey
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

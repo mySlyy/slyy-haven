@@ -5,8 +5,8 @@ What ships is `slyy-haven-<version>-mac-apple-silicon.dmg`: one signed, notarize
 ## Checklist
 
 1. Version in `Cargo.toml` (the app takes it from there), `cargo update --workspace` in the root and in `fuzz/`, commit `release: <version>`. Every build that leaves the CI for somebody’s Mac needs a version of its own: the app replaces the running service only when the version differs, so an update with the same number leaves the old service running.
-2. The CI run of that commit is green, including **Lifecycle check** and **Window check** (they run only on GitHub-hosted runners, so not while `SLYY_MACOS_RUNNER` points at the self-hosted Mac).
-3. Look at the artifacts `slyy-haven-screens` (every screen, English and German, light and dark, plain and Retina) and `slyy-haven-window` (setup and pairing in the running app).
+2. The CI run of that commit is green, including **Lifecycle check**, **Window check** and **Journey check** (they run only on GitHub-hosted runners, so not while `SLYY_MACOS_RUNNER` points at the self-hosted Mac).
+3. Look at the artifacts `slyy-haven-screens` (every screen, English and German, light and dark, plain and Retina) and `slyy-haven-window` (setup, pairing, permissions and trouble in the running app).
 4. Try the artifact `slyy-haven-mac-apple-silicon` on a real Mac that has never had Haven, with a standard (not admin) account if possible. Transfer it so that macOS treats it as a download (browser, AirDrop):
    - [ ] opens without a Gatekeeper warning beyond "downloaded from the internet"
    - [ ] opened from the disk image, it asks to be moved to Applications
@@ -34,4 +34,12 @@ Haven trusts a server only if macOS trusts its certificate for that host name an
 
 - **Production.** A certificate from a public certificate authority for the DART's own DNS name. Nothing has to be done on the Mac. A DART that cannot be reached from the internet can get one through the DNS-01 challenge.
 - **Company certificate authority.** The company's device management installs its root certificate on the Macs. Users do nothing.
-- **Development.** A self-signed certificate has to be trusted by hand on the test Mac, in the Keychain. That is for test machines only and never part of instructions to users.
+- **Internal test**, while the DART has neither of these. For named test Macs only and never part of instructions to users:
+  1. Make an authority for this test on a computer that is not the DART, valid for as long as the test takes, and issue the DART's certificate with it. The authority's key stays there; the DART gets only its own key and certificate.
+  2. An administrator installs the authority's certificate on each test Mac after comparing its SHA-256 fingerprint with the original. The Mac then trusts it for this one name and for TLS only:
+
+     ```sh
+     sudo security add-trusted-cert -d -r trustRoot -p ssl -s dart.example.com -k /Library/Keychains/System.keychain haven-test.pem
+     ```
+
+  3. After the test, run `sudo security remove-trusted-cert -d haven-test.pem`, delete the certificate from the System keychain and destroy the authority's key.
