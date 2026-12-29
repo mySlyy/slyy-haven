@@ -30,7 +30,7 @@ the model calls, agent runs and data fetching.
 | Strings EN/DE, icon, plists | 40 | |
 | **Installed** | **~840** | |
 
-Measured: `havend` 248,272 B on macOS arm64, signed, on 2026-12-29; 458,144 B unsigned on 2026-12-05. Earlier Linux x86-64 build: 471,616 B on 2026-12-04, 281 KB of it the stable-Rust floor.
+Measured: `havend` 248,880 B on macOS arm64, signed, on 2026-12-29; 458,144 B unsigned on 2026-12-05. Earlier Linux x86-64 build: 471,616 B on 2026-12-04, 281 KB of it the stable-Rust floor.
 
 ## Design choices that buy the size
 
