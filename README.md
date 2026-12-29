@@ -55,7 +55,7 @@ not retriable). Bad params: `-32602`, message names the field.
 
 ## Phase 3: link to Slyyd (hub ADR 0005, spec 001)
 
-- **Pairing.** `haven pair '<code>'` (CLI → `link/pair`). The code is the gateway QR payload
+- **Pairing.** `haven pair -` reads the code from standard input (CLI → `link/pair`). The code is the gateway QR payload
   `{"slyy":1,"url","token":"ppt1.…","exp","spki","spki_next"}` (`exp` ISO 8601; pins are base64
   SHA-256 of the server's SubjectPublicKeyInfo, standard or URL-safe alphabet), or a bare `ppt1.`
   code plus the URL. The URL must be `wss://<host>/v1/racp/ws` (plain `ws://` only to loopback, for
@@ -135,7 +135,7 @@ HAVEN_SOCKET=/tmp/h.sock target/release/havend &
 HAVEN_SOCKET=/tmp/h.sock target/release/havend status
 HAVEN_SOCKET=/tmp/h.sock target/release/havend grants list         # pending consent requests
 HAVEN_SOCKET=/tmp/h.sock target/release/havend grants approve r1
-HAVEN_SOCKET=/tmp/h.sock target/release/havend pair '{"slyy":1,"url":"wss://…/v1/racp/ws","token":"ppt1.…","exp":"…"}'
+HAVEN_SOCKET=/tmp/h.sock target/release/havend pair -            # then paste the code; Ctrl-D ends the input
 HAVEN_SOCKET=/tmp/h.sock target/release/havend doctor
 HAVEN_SOCKET=/tmp/h.sock target/release/havend config slyyd vm.example.com:7443   # dev override
 ```
