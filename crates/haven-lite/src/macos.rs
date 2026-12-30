@@ -364,35 +364,37 @@ pub fn peer_uid(fd: c_int) -> Option<u32> {
 }
 
 /// The code identifier of the process with this audit token, if its signature
-/// is valid and Apple issued it to `team`.
-pub fn verified_identifier(token: &[u8; 32], team: &str) -> Option<Text> {
+/// is valid and Apple issued it to `team`; otherwise macOS's code for why not.
+pub fn verified_identifier(token: &[u8; 32], team: &str) -> Result<Text, i32> {
     const SIGNING_INFORMATION: u32 = 2;
     let need = cat(&[
         "anchor apple generic and certificate leaf[subject.OU] = \"",
         team,
         "\"",
     ]);
+    let done = |rc| if rc == 0 { Ok(()) } else { Err(rc) };
     unsafe {
         let mut out = null();
         let attrs = cf_dict(&[kSecGuestAttributeAudit], &[cf_data(token).0]);
-        if SecCodeCopyGuestWithAttributes(null(), attrs.0, 0, &mut out) != 0 {
-            return None;
-        }
+        done(SecCodeCopyGuestWithAttributes(null(), attrs.0, 0, &mut out))?;
         let code = Cf(out);
-        if SecRequirementCreateWithString(cf_string(&need).0, 0, &mut out) != 0 {
-            return None;
-        }
+        done(SecRequirementCreateWithString(
+            cf_string(&need).0,
+            0,
+            &mut out,
+        ))?;
         let need = Cf(out);
-        if SecCodeCheckValidity(code.0, 0, need.0) != 0
-            || SecCodeCopySigningInformation(code.0, SIGNING_INFORMATION, &mut out) != 0
-        {
-            return None;
-        }
+        done(SecCodeCheckValidity(code.0, 0, need.0))?;
+        done(SecCodeCopySigningInformation(
+            code.0,
+            SIGNING_INFORMATION,
+            &mut out,
+        ))?;
         let info = Cf(out);
         let id = CFDictionaryGetValue(info.0, kSecCodeInfoIdentifier); // not owned
         let mut buf = [0 as c_char; 256];
         let ok = !id.is_null()
             && CFStringGetCString(id, buf.as_mut_ptr(), buf.len() as isize, UTF8) != 0;
-        ok.then(|| sys::text(buf.as_ptr()))
+        ok.then(|| sys::text(buf.as_ptr())).ok_or(0)
     }
 }

@@ -265,8 +265,10 @@ pub fn path_of(pid: libc::pid_t) -> Text {
 }
 
 /// Stands in for the signature: Haven's own program is Haven, others are refused.
-pub fn verified_identifier(token: &[u8; 32], _: &str) -> Option<Text> {
-    let pid = i32::from_ne_bytes(token[..4].try_into().ok()?);
-    let me = path_of(std::process::id() as i32);
-    (path_of(pid) == me).then(|| crate::sys::utf8(b"ai.slyy.havend"))
+pub fn verified_identifier(token: &[u8; 32], _: &str) -> Result<Text, i32> {
+    let pid = i32::from_ne_bytes(token[..4].try_into().unwrap());
+    match path_of(pid) == path_of(std::process::id() as i32) {
+        true => Ok(crate::sys::utf8(b"ai.slyy.havend")),
+        false => Err(-67050), // as macOS says for another signature
+    }
 }

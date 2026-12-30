@@ -104,7 +104,11 @@ impl Check {
         self.pid = 0;
         let id = core::str::from_utf8(&self.said).unwrap_or_default();
         let plain = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_');
-        let ok = ok && !id.is_empty() && id.bytes().all(plain);
+        let plain = !id.is_empty() && id.bytes().all(plain);
+        if !ok && plain {
+            log(&["signature check: ", id]);
+        }
+        let ok = ok && plain;
         Some(ok.then(|| Peer {
             haven: id == HAVEN,
             app: cat(&["team:", TEAM.unwrap_or_default(), "/", id]),
@@ -122,11 +126,16 @@ impl Drop for Check {
 }
 
 /// `havend verify-peer <audit token>`: print the identifier of that process
-/// if its signature is Slyy's.
+/// if its signature is Slyy's. If not, print macOS's code for why, and fail.
 pub fn verify(token: &str) -> i32 {
-    let id = unhex(token).and_then(|t| os::verified_identifier(&t, TEAM?));
-    match id {
-        Some(id) if sys::write_all(1, id.as_bytes()) => 0,
-        _ => server::FAILED,
+    let (Some(token), Some(team)) = (unhex(token), TEAM) else {
+        return server::FAILED;
+    };
+    let id = os::verified_identifier(&token, team);
+    let ok = id.is_ok();
+    let said = id.unwrap_or_else(|why| sys::int(why.into()));
+    match sys::write_all(1, said.as_bytes()) && ok {
+        true => 0,
+        false => server::FAILED,
     }
 }
