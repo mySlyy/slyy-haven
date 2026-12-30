@@ -235,3 +235,23 @@ fn closed_apps_do_not_leak_connections() {
     let (_, list) = d.cli("grants/list", "");
     assert_eq!(list.matches(r#""request_id":"#).count(), 1, "{list}");
 }
+
+/// launchd makes the socket, but not the folder it is in.
+#[test]
+fn socket_command_makes_the_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("hl-{}-folder", std::process::id()));
+    let sock = base.join("in/haven.sock");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_havend-lite"))
+        .arg("socket")
+        .env("HAVEN_SOCKET", &sock)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(said, format!("{}\n", sock.display()));
+    let mode = std::fs::metadata(base.join("in")).unwrap().permissions();
+    assert_eq!(mode.mode() & 0o777, 0o700, "only this user may look in");
+    assert!(!sock.exists());
+    std::fs::remove_dir_all(base).unwrap();
+}

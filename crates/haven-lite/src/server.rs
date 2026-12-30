@@ -211,10 +211,22 @@ fn socket(
     }
 }
 
-/// Without launchd (development, tests): make the socket, for this user only.
-fn listen(path: &str) -> Option<Fd> {
+/// `havend socket`: where the socket will be, for the launch agent. launchd
+/// makes the socket but not its folder, and the folder is this app group's.
+pub fn show_socket() -> i32 {
+    let path = socket_path();
+    make_folder(&path);
+    i32::from(!sys::write_all(1, cat(&[&path, "\n"]).as_bytes()))
+}
+
+fn make_folder(path: &str) {
     let dir = path.bytes().rposition(|c| c == b'/').unwrap_or(0);
     sys::make_dir(&path[..dir]);
+}
+
+/// Without launchd (development, tests): make the socket, for this user only.
+fn listen(path: &str) -> Option<Fd> {
+    make_folder(path);
     if socket(path, libc::connect).is_some() {
         log(&["already running"]);
         return None;

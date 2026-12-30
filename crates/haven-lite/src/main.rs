@@ -8,6 +8,7 @@
 //!
 //! ```text
 //! havend serve                  the launch agent
+//! havend socket                 its path, after making the folder
 //! havend call <method>          one haven.v1 request, params on standard input
 //! havend verify-peer <token>    signature check of one app, in its own process
 //! ```
@@ -83,10 +84,11 @@ unsafe extern "C" fn main(argc: i32, argv: *const *const libc::c_char) -> i32 {
     let arg = |i| (i < argc).then(|| sys::text(*argv.offset(i as isize)));
     match (arg(1).as_deref(), arg(2)) {
         (Some("serve"), None) => server::serve(),
+        (Some("socket"), None) => server::show_socket(),
         (Some("call"), Some(method)) => server::call(&method),
         (Some("verify-peer"), Some(token)) => peer::verify(&token),
         _ => {
-            sys::log(&["usage: havend serve | call <method>"]);
+            sys::log(&["usage: havend serve | socket | call <method>"]);
             2
         }
     }
