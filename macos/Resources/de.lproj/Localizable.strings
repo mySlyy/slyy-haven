@@ -1,0 +1,87 @@
+/* Setup */
+"Setting up Haven…" = "Haven wird eingerichtet …";
+"Move Slyy Haven to Applications" = "Slyy Haven in „Programme“ bewegen";
+"Drag Slyy Haven into your Applications folder, then open it from there." = "Ziehen Sie Slyy Haven in den Ordner „Programme“ und öffnen Sie es dort.";
+"Open Applications Folder" = "Ordner „Programme“ öffnen";
+"Welcome to Slyy Haven" = "Willkommen bei Slyy Haven";
+"Haven lets the apps on this Mac use AI on your own Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in." = "Mit Haven nutzen die Apps auf diesem Mac die KI auf Ihrem eigenen Slyy-Server. Sie entscheiden, welche Apps das dürfen. Haven arbeitet im Hintergrund und startet, wenn Sie sich anmelden.";
+"Set Up Haven" = "Haven einrichten";
+"Haven could not start" = "Haven konnte nicht starten";
+"Try again. If it still does not work, restart your Mac and open Slyy Haven once more." = "Versuchen Sie es erneut. Wenn es weiterhin nicht klappt, starten Sie den Mac neu und öffnen Sie Slyy Haven noch einmal.";
+"Copy Details" = "Details kopieren";
+"Try Again" = "Erneut versuchen";
+"Haven is turned off" = "Haven ist ausgeschaltet";
+"Turn it on again in the Login Items settings. Slyy Haven is in the list of apps that may work in the background." = "Schalten Sie es in den Systemeinstellungen unter „Anmeldeobjekte“ wieder ein. Slyy Haven steht in der Liste der Apps, die im Hintergrund arbeiten dürfen.";
+"Open Login Items Settings" = "Anmeldeobjekte öffnen";
+
+/* Connecting */
+"Connect to your Slyy server" = "Mit Ihrem Slyy-Server verbinden";
+"Ask the person who runs your Slyy server for a pairing code. Copy the whole text and paste it here. A code works once and only for a few minutes." = "Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen Kopplungscode. Kopieren Sie den ganzen Text und setzen Sie ihn hier ein. Ein Code gilt nur einmal und nur wenige Minuten.";
+"Check that this is your server. Only connect to a server you know." = "Prüfen Sie, ob das Ihr Server ist. Verbinden Sie sich nur mit einem Server, den Sie kennen.";
+"Pairing code" = "Kopplungscode";
+"Server" = "Server";
+"Valid until" = "Gültig bis";
+"Use Another Code" = "Anderen Code verwenden";
+"Connect" = "Verbinden";
+"Connecting…" = "Verbindung wird hergestellt …";
+"Cancel" = "Abbrechen";
+"This pairing code has expired. Ask for a new one." = "Dieser Kopplungscode ist abgelaufen. Bitten Sie um einen neuen.";
+"The server did not accept this code. A code works only once and only for a few minutes. Ask for a new one." = "Der Server hat diesen Code nicht angenommen. Ein Code gilt nur einmal und nur wenige Minuten. Bitten Sie um einen neuen.";
+"This code does not let Haven use the server. Ask for a pairing code for Slyy Haven." = "Mit diesem Code darf Haven den Server nicht nutzen. Bitten Sie um einen Kopplungscode für Slyy Haven.";
+"This is not a complete pairing code. Copy the whole text you received and paste it again." = "Dieser Kopplungscode ist nicht vollständig. Kopieren Sie den ganzen Text, den Sie erhalten haben, und setzen Sie ihn noch einmal ein.";
+"Haven cannot reach %@. Check your internet connection. If you use a VPN for work, turn it on." = "Haven erreicht %@ nicht. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
+"Is the server in your own network? Then turn on Slyy Haven in System Settings under Privacy & Security, Local Network." = "Steht der Server in Ihrem eigenen Netzwerk? Dann schalten Sie Slyy Haven in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“ ein.";
+"This Mac cannot confirm that %@ is genuine, so Haven did not connect. Send the details to the person who runs the server." = "Dieser Mac kann nicht bestätigen, dass %@ echt ist. Haven hat sich deshalb nicht verbunden. Senden Sie die Details an die Person, die den Server betreut.";
+"%@ is not the server this code was made for, so Haven did not connect. Tell the person who runs the server." = "Dieser Code wurde nicht für %@ erstellt. Haven hat sich deshalb nicht verbunden. Informieren Sie die Person, die den Server betreut.";
+"Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code." = "Haven konnte seinen Schlüssel nicht im Schlüsselbund speichern. Melden Sie sich am Mac ab und wieder an und bitten Sie um einen neuen Code.";
+"Haven could not connect. Try again. If it keeps failing, send the details to the person who runs the server." = "Haven konnte sich nicht verbinden. Versuchen Sie es erneut. Klappt es weiterhin nicht, senden Sie die Details an die Person, die den Server betreut.";
+
+/* Connection */
+"Slyy server" = "Slyy-Server";
+"Connected" = "Verbunden";
+"Change…" = "Ändern …";
+"Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on." = "Haven versucht es weiter. Prüfen Sie Ihre Internetverbindung. Wenn Sie für die Arbeit ein VPN nutzen, schalten Sie es ein.";
+"This Mac is no longer connected" = "Dieser Mac ist nicht mehr verbunden";
+"Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code." = "Ihr Slyy-Server hat diesen Mac entfernt. Um ihn wieder zu verbinden, bitten Sie die Person, die den Server betreut, um einen neuen Kopplungscode.";
+"Your server has changed" = "Ihr Server hat sich geändert";
+"%@ does not identify itself as the server you connected to, so Haven has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code." = "%@ weist sich nicht als der Server aus, mit dem Sie sich verbunden haben. Haven hat die Verbindung deshalb beendet. Fragen Sie die Person, die den Server betreut, ob das so gewollt ist, und bitten Sie um einen neuen Kopplungscode.";
+"Connect Again" = "Erneut verbinden";
+
+/* Apps */
+"Apps" = "Apps";
+"Allowed" = "Erlaubt";
+"Not allowed" = "Nicht erlaubt";
+"Remove" = "Entfernen";
+"Remove %@" = "%@ entfernen";
+"Let It Ask Again" = "Erneut fragen lassen";
+"Let %@ ask again" = "%@ erneut fragen lassen";
+"No apps yet. Open Slyy Mailr and use one of its AI features. Haven then asks you here." = "Noch keine Apps. Öffnen Sie Slyy Mailr und nutzen Sie dort eine KI-Funktion. Haven fragt Sie dann hier.";
+"You can close this window. Haven keeps working in the background." = "Sie können dieses Fenster schließen. Haven arbeitet im Hintergrund weiter.";
+
+/* Permission */
+"Allow “%@” to use your Slyy server?" = "Darf „%@“ Ihren Slyy-Server nutzen?";
+"It can send what you are working on to %@ to get AI answers." = "Sie kann das, woran Sie arbeiten, an %@ senden, um KI-Antworten zu erhalten.";
+"The assistant on the server can search and read content in this app to do your tasks." = "Der Assistent auf dem Server kann für Ihre Aufgaben Inhalte in dieser App suchen und lesen.";
+"The server uses the AI service chosen by the person who runs it." = "Der Server nutzt den KI-Dienst, den die Person ausgewählt hat, die ihn betreut.";
+"You can change your decision in Slyy Haven at any time." = "Sie können Ihre Entscheidung in Slyy Haven jederzeit ändern.";
+"Verified Slyy app" = "Geprüfte Slyy-App";
+"Not a verified app (%@)" = "Keine geprüfte App (%@)";
+"Allow" = "Erlauben";
+"Don’t Allow" = "Nicht erlauben";
+
+/* Disconnecting and uninstalling */
+"Disconnect This Mac…" = "Diesen Mac trennen …";
+"Disconnect this Mac?" = "Diesen Mac trennen?";
+"Disconnect" = "Trennen";
+"Apps can no longer use your Slyy server. To connect again, you need a new pairing code." = "Apps können Ihren Slyy-Server dann nicht mehr nutzen. Um den Mac wieder zu verbinden, brauchen Sie einen neuen Kopplungscode.";
+"Uninstall Slyy Haven…" = "Slyy Haven deinstallieren …";
+"Uninstall Slyy Haven?" = "Slyy Haven deinstallieren?";
+"Uninstall" = "Deinstallieren";
+"This disconnects the Mac, removes Haven with all its settings and permissions, and moves the app to the Trash. Your server lists this Mac until the person who runs it removes it there." = "Der Mac wird getrennt, Haven wird mit allen Einstellungen und Erlaubnissen entfernt, und die App kommt in den Papierkorb. Ihr Server führt diesen Mac weiter auf, bis die Person, die ihn betreut, ihn dort entfernt.";
+"Slyy Haven is uninstalled" = "Slyy Haven ist deinstalliert";
+"Move Slyy Haven from the Applications folder to the Trash yourself." = "Bewegen Sie Slyy Haven noch selbst aus dem Ordner „Programme“ in den Papierkorb.";
+"Haven could not disconnect the Mac. Ask the person who runs your Slyy server to remove it there." = "Haven konnte den Mac nicht trennen. Bitten Sie die Person, die Ihren Slyy-Server betreut, ihn dort zu entfernen.";
+"Quit" = "Beenden";
+"That did not work" = "Das hat nicht geklappt";
+"Haven could not make the change. Try again in a moment." = "Haven konnte die Änderung nicht vornehmen. Versuchen Sie es gleich noch einmal.";
+"OK" = "OK";

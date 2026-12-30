@@ -17,7 +17,7 @@ use std::io::{BufReader, BufWriter};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -599,12 +599,13 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
         }
         Decision::Ask => {
             let id = g.add_pending(&s.app, name, ask.clone(), &s.w);
-            // No consent UI: the user decides with `haven grants approve|deny <id>`.
+            // Haven's app asks the user; without it, `haven grants approve|deny <id>`.
             eprintln!(
                 "havend: consent needed: {name} ({}) asks {}; request {id}",
                 s.app,
                 ask.to_value().to_json()
             );
+            open_app();
             Ok(proto::GrantsRequestResult {
                 status: proto::GrantsRequestResultStatus::Pending,
                 request_id: Some(id),
@@ -612,6 +613,26 @@ fn grants_request(s: &Session, name: &str, st: &Shared, p: &Value) -> Result<Val
             .to_json())
         }
     }
+}
+
+/// Bring up Haven's app, which shows the waiting request; it runs only while
+/// its window is open. Without the app `open` fails and the request waits for
+/// the CLI. Debug builds and test instances (HAVEN_SOCKET) serve a socket the
+/// app does not look at.
+fn open_app() {
+    static LAST: AtomicI32 = AtomicI32::new(0);
+    if cfg!(debug_assertions) || std::env::var_os("HAVEN_SOCKET").is_some() {
+        return;
+    }
+    // Not waited for here, so the app gets its answer at once. One `open` at a
+    // time: while it runs, the window it brings up will show this request too.
+    // The caller holds the state lock, so nobody else is in here.
+    let last = LAST.load(Ordering::Relaxed);
+    if last > 0 && unsafe { libc::waitpid(last, std::ptr::null_mut(), libc::WNOHANG) } == 0 {
+        return;
+    }
+    let pid = crate::exec::spawn(c"/usr/bin/open", &["-b", crate::paths::APP]).unwrap_or(0);
+    LAST.store(pid, Ordering::Relaxed);
 }
 
 fn grants_list(s: &Session, st: &Shared) -> Value {

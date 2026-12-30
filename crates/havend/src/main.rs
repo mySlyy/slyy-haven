@@ -1,6 +1,8 @@
 //! `havend` runs the daemon; the same binary called `haven` (or `havend <cmd>`)
 //! is the CLI, and on macOS its own installer (`install.rs`). One binary keeps
-//! the install small; there is no app bundle and no tray (removed 2026-12-05).
+//! the install small. The Slyy Haven app (`macos/`) carries it and is its user
+//! interface; it runs only while its window is open and does everything through
+//! this CLI.
 //!
 //! Haven's only secret is its own RACP device token, kept in the OS
 //! keystore (hub ADR 0005, P2): no provider keys, no passwords.
@@ -11,6 +13,7 @@
 compile_error!("havend is macOS only (hub ADR 0011); haven-core stays portable");
 
 mod audit;
+mod exec;
 mod install;
 mod keystore;
 mod link;
@@ -29,15 +32,19 @@ use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-const USAGE: &str = "usage: haven status | version | socket | doctor
+const USAGE: &str = "usage: haven status [--json] | version | socket | doctor
        haven install | uninstall                (per-user launch agent)
        haven grants [list]
        haven grants approve|deny <request_id>
        haven grants revoke <app>
        haven config slyyd <host:port>|none
        haven pair '<pairing code>' [wss://<host>/v1/racp/ws]
+       haven pair -                             (code from standard input)
        haven unpair
        havend [serve]";
+
+/// Longest pairing code read from standard input; real ones have ~400 bytes.
+const MAX_CODE: usize = 8192;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
@@ -46,6 +53,7 @@ fn main() -> ExitCode {
     let r = match (is_cli, rest.as_slice()) {
         (false, []) | (_, ["serve"]) => return serve(),
         (_, ["status"]) => status(),
+        (_, ["status", "--json"]) => status_json(),
         (_, ["version"]) => {
             println!("havend {} ({})", env!("CARGO_PKG_VERSION"), rpc::PROTOCOL);
             Ok(())
@@ -75,6 +83,9 @@ fn main() -> ExitCode {
         }
         (_, ["config", "slyyd", hp]) => {
             admin("config/set", Value::obj([("slyyd", Value::str(*hp))]))
+        }
+        (_, ["pair", "-"]) => {
+            read_code().and_then(|c| admin("link/pair", Value::obj([("code", Value::str(c))])))
         }
         (_, ["pair", code]) => admin("link/pair", Value::obj([("code", Value::str(*code))])),
         (_, ["pair", code, url]) => admin(
@@ -142,6 +153,8 @@ struct Client {
     w: BufWriter<UnixStream>,
     buf: Vec<u8>,
     next: i64,
+    /// The running daemon's version; an update may have replaced the binary.
+    version: String,
 }
 
 impl Client {
@@ -167,12 +180,15 @@ impl Client {
             w: BufWriter::new(s),
             buf: Vec::new(),
             next: 0,
+            version: String::new(),
         };
         let params = Value::obj([
             ("protocol", Value::str(rpc::PROTOCOL)),
             ("app", Value::obj([("name", Value::str("Haven CLI"))])),
         ]);
-        c.call("haven/initialize", params)?;
+        let r = c.call("haven/initialize", params)?;
+        let v = r.get("server").and_then(|s| s.get("version"));
+        c.version = v.and_then(Value::as_str).unwrap_or("").to_string();
         Ok(c)
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -207,6 +223,34 @@ fn status() -> Result<(), String> {
     let v = Client::connect()?.call("models/list", Value::Obj(Vec::new()))?;
     println!("running; {}", v.to_json());
     Ok(())
+}
+
+/// Everything Haven's app shows, from one connection.
+fn status_json() -> Result<(), String> {
+    let mut c = Client::connect()?;
+    let link = c.call("link/status", Value::Obj(Vec::new()))?;
+    let grants = c.call("grants/list", Value::Obj(Vec::new()))?;
+    let version = Value::str(&c.version);
+    let all = [("version", version), ("link", link), ("grants", grants)];
+    println!("{}", Value::obj(all).to_json());
+    Ok(())
+}
+
+/// A pairing code from standard input: arguments show up in `ps`.
+/// read(2) instead of std::io::stdin, which costs ~3 KB of the size budget.
+fn read_code() -> Result<String, String> {
+    let mut buf = vec![0u8; MAX_CODE];
+    let mut len = 0;
+    loop {
+        let to = &mut buf[len..];
+        let n = unsafe { libc::read(0, to.as_mut_ptr().cast(), to.len()) };
+        if n <= 0 {
+            break;
+        }
+        len += n as usize;
+    }
+    buf.truncate(len);
+    String::from_utf8(buf).map_err(|_| "not a pairing code".into())
 }
 
 fn doctor() -> Result<(), String> {

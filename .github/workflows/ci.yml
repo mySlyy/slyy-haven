@@ -8,10 +8,15 @@ on:
   schedule:
     - cron: "17 3 * * *" # nightly: long fuzz runs
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # Current gate for the daemon binary (bytes). Tightened per phase; see README.
   HAVEND_LIMIT: "524288"   # 512 KB
+  # Slyy Haven.app as installed, with havend in it (hard limit of the spec, 1.1 MB).
+  APP_LIMIT: "1153434"
   # Runtime memory of havend (phys_footprint, KB): idle, and after 5 app connections.
   HAVEND_MEM_IDLE_KB: "2048"     # 2 MB
   # Target is < 2 MB in use on a Mac (1.65 MB measured); GitHub's macOS runner sits
@@ -48,6 +53,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy -p haven-core --all-targets -- -D warnings
       - run: cargo test -p haven-core
+      - run: scripts/check_strings.py
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses
@@ -76,7 +82,7 @@ jobs:
             cargo +nightly-2026-11-15 fuzz run --target x86_64-unknown-linux-gnu "$t" -- -max_total_time="$SECS"
           done
 
-  # The only place havend is built, linted, tested and size-gated.
+  # The only place havend and the app are built, linted, tested and size-gated.
   macos:
     # Same routing as slyy-desktop: repo/org variable SLYY_MACOS_RUNNER points at the
     # self-hosted Mac (label `slyy-mac`); unset falls back to GitHub's macos-15 (Apple silicon).
@@ -85,6 +91,7 @@ jobs:
       HAVEN_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       HAS_SIGNING: ${{ secrets.APPLE_CERT_P12_BASE64 != '' }}
       BIN: target/aarch64-apple-darwin/release/havend
+      APP: dist/Slyy Haven.app
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -103,28 +110,30 @@ jobs:
         with:
           name: havend-debug-macos-arm64
           path: target/aarch64-apple-darwin/debug/havend
+      # The app's logic, with the debug havend as its counterpart.
+      - name: App tests
+        run: HAVEND_BIN="$PWD/target/aarch64-apple-darwin/debug/havend" swift test --package-path macos
       # The build itself rejects a Team ID that is not 10 x A-Z/0-9 (paths.rs).
       - run: cargo build --release --target aarch64-apple-darwin
       - run: scripts/size-check.sh "$BIN" "$HAVEND_LIMIT"
+      - name: Build the app
+        run: swift build -c release --package-path macos --product SlyyHaven --arch arm64 -Xswiftc -Osize
 
       # Developer ID signature (hardened runtime, app-group entitlement for the
-      # socket's container), checked against the Team ID compiled into havend,
-      # then notarized. Runs only when the secrets exist (README: Release signing).
-      - name: Sign and notarize
+      # socket's container), checked against the Team ID compiled into havend.
+      # Runs only when the secrets exist (README: Release signing).
+      - name: Sign havend
         if: ${{ env.HAS_SIGNING == 'true' }}
         env:
           CERT_P12: ${{ secrets.APPLE_CERT_P12_BASE64 }}
           CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
-          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: |
           set -euo pipefail
           [ -n "$HAVEN_TEAM_ID" ] || { echo "::error::signing needs vars.APPLE_TEAM_ID"; exit 1; }
           KC="$RUNNER_TEMP/haven.keychain-db"; KCPW="$(uuidgen)"
           echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$KCPW" "$KC"
-          security set-keychain-settings -lut 900 "$KC"
+          security set-keychain-settings -lut 5400 "$KC"
           security unlock-keychain -p "$KCPW" "$KC"
           security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/cert.p12"
@@ -143,17 +152,50 @@ jobs:
           grep -q "^Authority=Developer ID Application: " <<< "$info"
           grep -q "flags=.*(runtime)" <<< "$info"
           codesign -d --entitlements - --xml "$BIN" 2>/dev/null | grep -q "<string>$HAVEN_TEAM_ID.ai.slyy</string>"
-          # Notarize: a bare binary cannot be stapled; Gatekeeper checks the ticket online.
-          mkdir -p "$RUNNER_TEMP/n" && cp "$BIN" "$RUNNER_TEMP/n/havend"
-          ditto -c -k "$RUNNER_TEMP/n" "$RUNNER_TEMP/havend-notarize.zip"
-          echo "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
-          out="$(xcrun notarytool submit "$RUNNER_TEMP/havend-notarize.zip" --wait --output-format json \
-            --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")"
-          rm -f "$RUNNER_TEMP/notary.p8"
-          echo "$out"
-          status="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' <<< "$out")"
-          [ "$status" = "Accepted" ] || { echo "::error::notarization: $status"; exit 1; }
           scripts/size-check.sh "$BIN" "$HAVEND_LIMIT"
+
+      # The app around the signed havend. Without secrets (forks) it gets an ad-hoc
+      # signature, which is enough for the pictures and the size.
+      - name: Put the app together
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          window="$(swift build -c release --package-path macos --arch arm64 --show-bin-path)/SlyyHaven"
+          scripts/bundle-macos.sh "$BIN" "$window" dist
+          if [ "$HAS_SIGNING" = "true" ]; then
+            codesign --force --options runtime --timestamp --sign "Developer ID Application" \
+              --keychain "$RUNNER_TEMP/haven.keychain-db" "$APP"
+            info="$(codesign -dv --verbose=2 "$APP" 2>&1)"; echo "$info"
+            grep -qx "Identifier=ai.slyy.haven" <<< "$info"
+            grep -qx "TeamIdentifier=$HAVEN_TEAM_ID" <<< "$info"
+            grep -q "flags=.*(runtime)" <<< "$info"
+          else
+            codesign --force --sign - "$APP"
+          fi
+          codesign --verify --strict --deep --verbose=2 "$APP"
+          # Signing the app must not have touched havend: Haven knows it by this signature.
+          cmp "$BIN" "$APP/Contents/MacOS/havend"
+          scripts/size-check.sh "$APP" "$APP_LIMIT"
+
+      # The ticket for the app covers the havend in it, so the bare binary below
+      # is notarized as well. App and disk image each carry their own ticket.
+      - name: Notarize and make the disk image
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        env:
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          scripts/notarize.sh "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+          version="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
+          dmg="dist/slyy-haven-$version-mac-apple-silicon.dmg"
+          scripts/dmg-macos.sh "$APP" "$dmg"
+          codesign --force --timestamp --sign "Developer ID Application" --keychain "$RUNNER_TEMP/haven.keychain-db" "$dmg"
+          scripts/notarize.sh "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          (cd dist && shasum -a 256 "$(basename "$dmg")" | tee "$(basename "$dmg").sha256")
 
       # Round trip (serve + its own CLI as Haven) and the idle memory gate, on the
       # binary as shipped. With a Team ID only a signed build admits its CLI.
@@ -172,12 +214,79 @@ jobs:
           security list-keychains -d user -s $(security list-keychains -d user | tr -d '"' | grep -v "$KC")
           security delete-keychain "$KC"
 
+      # Every screen as a picture, from the real views in a copy of the app. The
+      # released Mailr and Writer are there for their icons, as on a user's Mac.
+      - name: Pictures of the screens
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apps="$RUNNER_TEMP/apps"; mkdir -p "$apps" screens
+          for release in mySlyy/slyy-mailr:v1.15.7:SlyyMailr.dmg mySlyy/Writer:v0.1.8:slyy-writer-0.1.8-mac-apple-silicon.dmg; do
+            IFS=: read -r repo tag file <<< "$release"
+            gh release download "$tag" -R "$repo" -p "$file" -D "$apps"
+            hdiutil attach "$apps/$file" -nobrowse -readonly -mountpoint "$apps/volume"
+            cp -R "$apps/volume/"*.app "$apps/"
+            hdiutil detach "$apps/volume"
+          done
+          for app in "$apps/"*.app; do spctl --assess --type execute -v "$app"; done
+          register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          "$register" -f "$apps/"*.app
+          swift build --package-path macos --product SlyyHaven --scratch-path "$RUNNER_TEMP/snapshots" -Xswiftc -DSNAPSHOTS
+          copy="$RUNNER_TEMP/Slyy Haven.app"
+          ditto "$APP" "$copy"
+          cp "$(swift build --package-path macos --scratch-path "$RUNNER_TEMP/snapshots" --show-bin-path)/SlyyHaven" "$copy/Contents/MacOS/"
+          codesign --force --sign - "$copy"
+          for language in en de; do
+            mkdir -p "screens/$language"
+            "$copy/Contents/MacOS/SlyyHaven" "$PWD/screens/$language" -AppleLanguages "($language)"
+          done
+          "$register" -u "$copy" "$apps/"*.app || true
+          rm -rf "$copy" "$apps"
+
+      # The disk image as a user gets it, installed into the runner's login session:
+      # upgrade from the released and paired 0.1.0, server away, crash, login, repair,
+      # rollback, removal by the server, new pairing, uninstall.
+      # Never on the self-hosted Mac, where somebody's own Haven may be installed.
+      - name: Lifecycle check
+        if: ${{ env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SCREENSHOT: ${{ github.workspace }}/screens/00-desktop.png
+        run: |
+          set -euo pipefail
+          mkdir -p screens "$RUNNER_TEMP/old"
+          gh release download v0.1.0 -R "$GITHUB_REPOSITORY" -p 'havend-0.1.0-macos-arm64.zip' -D "$RUNNER_TEMP/old"
+          ditto -x -k "$RUNNER_TEMP/old/havend-0.1.0-macos-arm64.zip" "$RUNNER_TEMP/old"
+          volume="$RUNNER_TEMP/volume"
+          hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
+          trap 'hdiutil detach "$volume" || true' EXIT
+          [ "$(readlink "$volume/Applications")" = "/Applications" ]
+          [ "$(xattr -px com.apple.FinderInfo "$volume" | tr -d ' \n' | cut -c17-18)" = "04" ] || { echo "::error::the volume does not show Haven's icon"; exit 1; }
+          open "$volume"; sleep 5; screencapture -x screens/00-disk-image.png
+          osascript -e 'tell application "Finder" to close windows' || true
+          scripts/lifecycle_check.sh "$volume/Slyy Haven.app" "$RUNNER_TEMP/old/havend"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: slyy-haven-screens
+          path: screens
+
       # Zip keeps the exec bit; inside is the signed, notarized havend (unsigned on forks).
       - name: Zip havend
         run: |
-          mkdir -p dist && cp "$BIN" dist/havend
-          ditto -c -k dist havend-macos-arm64.zip
+          mkdir -p bare && cp "$BIN" bare/havend
+          ditto -c -k bare havend-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: havend-macos-arm64
           path: havend-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        with:
+          name: slyy-haven-mac-apple-silicon
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256

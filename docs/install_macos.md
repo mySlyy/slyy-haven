@@ -1,6 +1,8 @@
-# Install and activate havend (macOS)
+# havend without the app (macOS)
 
-Haven on macOS is one file: `havend`, signed by Slyy (Developer ID, Team `W5FXZ96W6V`) and notarized by Apple. No app, no tray (removed 2026-12-05). It runs as a per-user launch agent; you talk to it with its own CLI.
+For administrators and developers. Users install the app: [user guide](user_guide.md), [Anleitung](user_guide.de.md).
+
+`havend`, signed by Slyy (Developer ID, Team `W5FXZ96W6V`) and notarized by Apple, is the whole of Haven: daemon, CLI and installer. The app carries the same file and is only its window. Here it runs as a per-user launch agent and you talk to it with its CLI. Installing the app later takes over from this install and keeps its state.
 
 Needs macOS 13+, Apple silicon (arm64 build only for now).
 
@@ -57,7 +59,7 @@ Before you start: the Mac must reach the DART's address, and macOS must trust th
 
 ```sh
 haven status                        # "running; …"
-haven pair '<pairing code>'         # from your Slyy desktop / DART (QR text)
+pbpaste | haven pair -              # the copied pairing code; not in the shell history
 haven doctor                        # pairing, link state, token present (never its value)
 ```
 
@@ -65,7 +67,7 @@ haven doctor                        # pairing, link state, token present (never 
 
 ## 5. Approve apps
 
-There is no consent window: an app (Mailr, …) that asks for access waits as a pending request. The log shows `consent needed: <name> (<app key>) asks …; request r1`.
+Without the app there is no consent window: an app (Mailr, …) that asks for access waits as a pending request. The log shows `consent needed: <name> (<app key>) asks …; request r1`.
 
 ```sh
 haven grants list                   # pending requests + apps with access

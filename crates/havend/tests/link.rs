@@ -418,13 +418,24 @@ impl Daemon {
     }
 
     fn cli(&self, args: &[&str]) -> (bool, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_havend"))
+        self.cli_with(args, "")
+    }
+
+    /// Run the CLI with `input` on its standard input.
+    fn cli_with(&self, args: &[&str], input: &str) -> (bool, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_havend"))
             .args(args)
             .env("HAVEN_SOCKET", &self.sock)
             .env("HAVEN_DATA_DIR", &self.data)
             .env("HAVEN_TEST_KEYSTORE_DIR", self.data.join("ks"))
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap();
+        // The commands that take no input may be gone already.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let out = child.wait_with_output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout).into_owned()
             + &String::from_utf8_lossy(&out.stderr);
         (out.status.success(), text)
@@ -709,6 +720,48 @@ fn pairing_refusals() {
     // A non-loopback ws:// URL is refused before any connection.
     let (ok, out) = d.cli(&["pair", PAIRING, "ws://dart.example.com/v1/racp/ws"]);
     assert!(!ok && out.contains("wss://"), "{out}");
+}
+
+/// Haven's app hands the code over on standard input, where no other process
+/// can read it, and shows the state from one `status --json`.
+#[test]
+fn pairing_from_stdin_and_status_as_json() {
+    let m = Mock::start();
+    let d = Daemon::start("stdin");
+    let status = |what: &str| {
+        let (ok, out) = d.cli(&["status", "--json"]);
+        assert!(ok && !out.contains(DEVICE), "{what}: {out}");
+        json::parse(&out).unwrap_or_else(|_| panic!("{what}: {out}"))
+    };
+    let at = |v: &json::Value, k: &str| {
+        let link = v.get("link").and_then(|l| l.get(k));
+        link.and_then(json::Value::as_str).map(String::from)
+    };
+    let v = status("unpaired");
+    assert_eq!(
+        v.get("version").and_then(json::Value::as_str),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(at(&v, "state").as_deref(), Some("unpaired"));
+
+    let (ok, out) = d.cli_with(&["pair", "-"], "not a code");
+    assert!(!ok && out.contains("pairing code"), "{out}");
+    let (ok, out) = d.cli_with(&["pair", "-"], &format!("{}\n", m.code()));
+    assert!(
+        ok && !out.contains(PAIRING) && !out.contains(DEVICE),
+        "{out}"
+    );
+    d.wait_state("connected");
+
+    d.app().call("grants/request", r#"{"agent":true}"#);
+    let v = status("paired");
+    assert_eq!(at(&v, "state").as_deref(), Some("connected"));
+    assert_eq!(at(&v, "url"), Some(m.url()));
+    let pending = v.get("grants").and_then(|g| g.get("pending"));
+    assert_eq!(
+        pending.and_then(json::Value::as_arr).map(<[_]>::len),
+        Some(1)
+    );
 }
 
 const SEARCH: &str =

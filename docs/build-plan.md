@@ -8,7 +8,7 @@ the model calls, agent runs and data fetching.
 
 ## Target
 
-- The cap is the installed size on each client, per architecture: `havend` alone on macOS (no tray since 2026-12-05). macOS only (hub ADR 0011). Soft cap
+- The cap is the installed size on each client, per architecture: `Slyy Haven.app` with `havend` in it on macOS (no tray since 2026-12-05). macOS only (hub ADR 0011). Soft cap
   1 MB; CI fails above 1.1 MB. Download size is not gated.
 - Per-architecture builds, no universal binary. Apple silicon first.
 - Stable Rust only (no build-std, no nightly in shipped builds).
@@ -51,7 +51,7 @@ Hand-written parsers sit on trust boundaries, so each has a fuzz target from day
 
 1. **Size spike — done.** Socket, JSON-RPC, OS TLS, CLI on stable Rust.
 2. **Local broker — mostly done.** App identity, grants, consent, Haven-only config (PR #1, #3, #4). Launch agent done;
-   tray removed (hub ADR 0009). Usage view, self-update: not started.
+   tray removed (hub ADR 0009); window app for setup and consent (`macos/`). Usage view, self-update: not started.
 3. **Slyyd link (B4).** Pairing, RACP client over WSS with SPKI pins, keystore, `chat/stream` →
    `completion/stream`. Unblocked by hub ADR 0005 and spec 001; needs a Slyyd with `completion/*` (B3) for
    end-to-end tests.
