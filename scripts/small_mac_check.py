@@ -12,6 +12,7 @@ usage: scripts/small_mac_check.py "<new Slyy Haven.app>" "<Slyy Haven.app 0.3.2 
 import hashlib, hmac, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from footprint_check import footprint_kb  # noqa: E402
 from tls_server import Key, Server, code as long_code, until  # noqa: E402
 
 ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -109,8 +110,7 @@ def main():
         step('back after a crash')
 
         time.sleep(20)
-        memory = subprocess.run(['footprint', '-p', str(pid())], capture_output=True, text=True).stdout
-        print('memory, connected and idle:', re.search(r'Footprint: *(.*?)(\(|$)', memory, re.M)[1], flush=True)
+        print('memory, connected and idle:', footprint_kb(pid()), 'KB', flush=True)
 
         subprocess.run(['osascript', '-e', 'quit app id "ai.slyy.haven"'])
         install(old)
