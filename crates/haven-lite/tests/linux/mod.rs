@@ -247,8 +247,11 @@ pub fn peer_uid(fd: c_int) -> Option<u32> {
     peer(fd).map(|c| c.uid)
 }
 
-pub fn peer_token(_: c_int) -> Option<[u8; 32]> {
-    None
+/// For a build with a Team ID, which checks every caller in a process of its own.
+pub fn peer_token(fd: c_int) -> Option<[u8; 32]> {
+    let mut t = [0; 32];
+    t[..4].copy_from_slice(&peer(fd)?.pid.to_ne_bytes());
+    Some(t)
 }
 
 pub fn peer_path(fd: c_int) -> Text {
@@ -261,6 +264,9 @@ pub fn path_of(pid: libc::pid_t) -> Text {
     sys::utf8(path.as_encoded_bytes())
 }
 
-pub fn verified_identifier(_: &[u8; 32], _: &str) -> Option<Text> {
-    None
+/// Stands in for the signature: Haven's own program is Haven, others are refused.
+pub fn verified_identifier(token: &[u8; 32], _: &str) -> Option<Text> {
+    let pid = i32::from_ne_bytes(token[..4].try_into().ok()?);
+    let me = path_of(std::process::id() as i32);
+    (path_of(pid) == me).then(|| crate::sys::utf8(b"ai.slyy.havend"))
 }

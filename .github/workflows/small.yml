@@ -97,6 +97,34 @@ jobs:
             --sign "Developer ID Application" --keychain "$KC" --identifier ai.slyy.haven.check \
             --entitlements "$RUNNER_TEMP/havend.entitlements" "$RUNNER_TEMP/MailrClient"
 
+      # The daemon must know its own signed program, or nothing else can work.
+      - name: Signed daemon answers its own program
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          new="$APP/Contents/MacOS/havend"; export HAVEN_SOCKET=/tmp/hv/s
+          mkdir -m 700 /tmp/hv
+          HOME=/tmp/hv "$new" serve 2> /tmp/hv/log & daemon=$!
+          trap 'kill $daemon; rm -rf /tmp/hv' EXIT
+          for _ in $(seq 50); do [ -S "$HAVEN_SOCKET" ] && break; sleep 0.1; done
+          answer="$(HOME=/tmp/hv "$new" call link/status < /dev/null)" && [[ "$answer" == *unpaired* ]] && { echo "$answer"; exit 0; }
+          echo "::error::the signed daemon refused its own program"
+          cat /tmp/hv/log
+          xcrun clang -Wall scripts/signature_status.c -framework Security -framework CoreFoundation -o "$RUNNER_TEMP/status"
+          "$RUNNER_TEMP/status" "$HAVEN_SOCKET" "$HAVEN_TEAM_ID" | tee "$RUNNER_TEMP/said"
+          token="$(tail -1 "$RUNNER_TEMP/said")"
+          gh run download "$OLD_RUN" -R "$GITHUB_REPOSITORY" -n slyy-haven-mac-apple-silicon -D "$RUNNER_TEMP/first"
+          hdiutil attach "$RUNNER_TEMP"/first/*.dmg -nobrowse -readonly -quiet -mountpoint "$RUNNER_TEMP/v0"
+          for by in "$new" "$RUNNER_TEMP/v0/Slyy Haven.app/Contents/MacOS/havend"; do
+            echo "-- checked by $by"; "$by" verify-peer "$token"; echo " exit $?"
+            env -i "$by" verify-peer "$token"; echo " exit $? without environment"
+          done
+          hdiutil detach "$RUNNER_TEMP/v0" -quiet
+          log show --last 2m --style compact --predicate 'process == "havend" OR (process == "kernel" AND eventMessage CONTAINS "havend") OR (process == "taskgated" OR process == "syspolicyd") AND eventMessage CONTAINS "havend"' | tail -40
+          exit 1
+
       - name: Notarize and make the disk image
         id: image
         if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
