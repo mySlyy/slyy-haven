@@ -7,6 +7,7 @@
 use crate::link::{self, Link};
 use crate::peer::{self, Peer};
 use crate::state::{self, Shared, Slyyd, Writer};
+use haven_core::assist;
 use haven_core::grants::{Ask, Decision, CLASSES, DENY_COOLDOWN_SECS};
 use haven_core::json::Value;
 use haven_core::link as hl;
@@ -168,6 +169,8 @@ struct Session {
     name: Option<String>,
     app: String,
     haven: bool,
+    /// The app answers `app_tools/call` (hub spec 003, T1).
+    app_tools: bool,
     w: Writer,
     conn: u64,
 }
@@ -189,6 +192,7 @@ fn handle(
         name: None,
         app: peer.app_key(),
         haven: peer.is_haven(),
+        app_tools: false,
         w: Arc::new(Mutex::new(BufWriter::new(stream))),
         conn,
     };
@@ -197,7 +201,15 @@ fn handle(
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match rpc::parse_request(&line) {
+        let msg = match rpc::parse_value(&line) {
+            Ok(v) if rpc::is_response(&v) => {
+                link.app_answer(conn, &v);
+                continue;
+            }
+            Ok(v) => rpc::request_of(v),
+            Err(e) => Err(e),
+        };
+        let reply = match msg {
             Err((id, e)) => Some(rpc::error(id, e)),
             Ok(req) => {
                 let id = req.id.clone();
@@ -261,7 +273,7 @@ fn dispatch(
     req: Request,
 ) -> Result<Option<Value>, RpcError> {
     if req.method == method::HAVEN_INITIALIZE {
-        return initialize(s, peer, st, &req.params).map(Some);
+        return initialize(s, peer, st, link, &req.params).map(Some);
     }
     if s.name.is_none() {
         return Err(RpcError::new(
@@ -280,6 +292,15 @@ fn dispatch(
             let p = params(proto::ChatCancelParams::from_json(p))?;
             Ok(link.cancel(s.conn, &s.w, req.id, &p.stream_id))
         }
+        method::ASSIST_RUN => {
+            // A notification has no id to answer with a run id: ignored.
+            let Some(id) = req.id else { return Ok(None) };
+            assist_run(s, st, link, id, p).map(|()| None)
+        }
+        method::ASSIST_CANCEL => {
+            let p = params(proto::AssistRunRef::from_json(p))?;
+            Ok(link.cancel_agent(s.conn, &s.w, req.id, &p.run_id))
+        }
         method::LINK_STATUS => Ok(Some(link.status().to_json())),
         method::LINK_PAIR => {
             haven_only(s)?;
@@ -288,6 +309,13 @@ fn dispatch(
         method::LINK_UNPAIR => {
             haven_only(s)?;
             link_unpair(st, link).map(Some)
+        }
+        method::GRANTS_REVOKE => {
+            let r = dispatch_now(s, st, &req)?;
+            if let Some(app) = p.get("app").and_then(Value::as_str) {
+                link.grant_revoked(app);
+            }
+            Ok(Some(r))
         }
         _ => dispatch_now(s, st, &req).map(Some),
     }
@@ -396,13 +424,36 @@ fn chat_stream(
         .with_data(data(Some("CAPABILITY_UNAVAILABLE"), None, None)));
     };
     if !paired {
-        let msg = "Haven is not paired with Slyyd (haven pair <code>)";
-        return Err(link::configured(
-            RpcError::new(code::SLYYD_UNAVAILABLE, msg),
-            configured,
-        ));
+        return Err(not_paired(configured));
     }
     link.start(s.conn, &s.w, id, &s.app, p, rc)
+}
+
+fn not_paired(configured: bool) -> RpcError {
+    let msg = "Haven is not paired with Slyyd (haven pair <code>)";
+    link::configured(RpcError::new(code::SLYYD_UNAVAILABLE, msg), configured)
+}
+
+/// `assist/run`: an agent run in the DART for this app (hub ADR 0008). Which
+/// agents an app key may run is Slyyd's decision; that the app may use agents
+/// at all is the user's, here.
+fn assist_run(s: &Session, st: &Shared, link: &Link, id: Value, p: &Value) -> Result<(), RpcError> {
+    let size = p.to_json().len();
+    let p = params(proto::AssistRunParams::from_json(p))?;
+    assist::check(&p, s.app_tools).map_err(bad)?;
+    let (paired, configured) =
+        {
+            let g = st.lock().unwrap();
+            if !g.grants.allows_agent(&s.app) {
+                return Err(RpcError::new(code::GRANT_DENIED, "no grant for agents")
+                    .with_data(data(Some("call grants/request"), None, None)));
+            }
+            (g.paired.is_some(), g.endpoint().is_some())
+        };
+    if !paired {
+        return Err(not_paired(configured));
+    }
+    link.run_agent(s.conn, Arc::downgrade(&s.w), id, &s.app, p, size)
 }
 
 /// `link/pair`: exchange the code for a device token (no lock held while
@@ -461,7 +512,13 @@ fn display_name(raw: Option<&str>) -> String {
     }
 }
 
-fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Value, RpcError> {
+fn initialize(
+    s: &mut Session,
+    peer: &Peer,
+    st: &Shared,
+    link: &Link,
+    p: &Value,
+) -> Result<Value, RpcError> {
     let p = params(proto::InitializeParams::from_json(p))?;
     if !rpc::protocol_compatible(&p.protocol) {
         return Err(
@@ -478,8 +535,15 @@ fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Va
     }
     // The self-declared name is display-only (consent sheet); identity is the peer.
     s.name = Some(display_name(p.app.as_ref().and_then(|a| a.name.as_deref())));
+    s.app_tools = p.capabilities.and_then(|c| c.app_tools) == Some(true);
+    link.add_peer(&s.w);
+    let mut capabilities = vec!["grants", "models", "chat", "link"];
+    // Only what the paired Slyyd serves now, so an app can hide the rest.
+    if link.serves_runs() {
+        capabilities.push("assist");
+    }
     Ok(proto::InitializeResult {
-        protocol: rpc::PROTOCOL.to_string(),
+        protocol: rpc::agreed(&p.protocol).to_string(),
         server: proto::InitializeResultServer {
             name: "havend".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -488,9 +552,7 @@ fn initialize(s: &mut Session, peer: &Peer, st: &Shared, p: &Value) -> Result<Va
             app: s.app.clone(),
             signature_verified: peer.signature_verified,
         },
-        capabilities: ["grants", "models", "chat", "link"]
-            .map(String::from)
-            .to_vec(),
+        capabilities: capabilities.into_iter().map(String::from).collect(),
         grants: own_grant(s, st),
     }
     .to_json())

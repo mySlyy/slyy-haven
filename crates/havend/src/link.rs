@@ -2,15 +2,18 @@
 //!
 //! One I/O thread owns the WebSocket: it connects (TLS, SPKI pin check before
 //! any token is sent, upgrade with the `pdt1.` bearer), initializes, pings
-//! every 25 s, reconnects with capped backoff, and is the only thread that
-//! reads or writes the socket. App threads queue RACP messages and wake it
+//! every 25 s, reconnects with capped, jittered backoff, and is the only thread
+//! that reads or writes the socket. App threads queue RACP messages and wake it
 //! through a pipe; replies and `chat/delta` notifications go back to the app
 //! connection that started the stream, written after the link lock is
 //! released.
 
+use crate::audit::Audit;
 use crate::keystore;
 use crate::net::{self, Conn};
+use crate::runs::{Run, Step};
 use crate::state::{Paired, Shared, Writer};
+use haven_core::assist;
 use haven_core::crypto::hex;
 use haven_core::json::{self, Value};
 use haven_core::link::{self as hl, Endpoint, PinCheck};
@@ -21,20 +24,46 @@ use haven_core::ws::{self, Msg};
 use std::io::{self, BufWriter, Read, Write};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 /// Bounds a single blocking read (a TLS record cut in half) and every
 /// synchronous call (`connection/initialize`, `connection/pair`).
-const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(25);
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+const MIN_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Largest RACP message Haven accepts from Slyyd.
 const MAX_MESSAGE: usize = 4 * 1024 * 1024;
 /// Used until `connection/initialize` reports `limits.maxFrameBytes`.
 const DEFAULT_MAX_FRAME: usize = 1024 * 1024;
 
-type WeakWriter = Weak<Mutex<BufWriter<UnixStream>>>;
+pub(crate) type WeakWriter = Weak<Mutex<BufWriter<UnixStream>>>;
+
+/// Waits between attempts to connect: 1 s, doubled up to 30 s. Half of each
+/// wait is random, so that Havens which lost their Slyyd together (an edge
+/// router restart) do not come back together.
+struct Backoff(Duration);
+
+impl Default for Backoff {
+    fn default() -> Backoff {
+        Backoff(MIN_BACKOFF)
+    }
+}
+
+impl Backoff {
+    /// The wait after a link that was up for `up` (zero: it never was). One
+    /// that was up for longer than the wait to come starts over; one that
+    /// breaks sooner does not, or a failing Slyyd would get no rest.
+    fn after(&mut self, up: Duration, random: u32) -> Duration {
+        if up > self.0 {
+            self.0 = MIN_BACKOFF;
+        }
+        let half = self.0 / 2;
+        self.0 = (self.0 * 2).min(MAX_BACKOFF);
+        half + half.mul_f64(f64::from(random) / f64::from(u32::MAX))
+    }
+}
 
 /// Why a connection ended or could not start.
 pub enum Fail {
@@ -202,7 +231,10 @@ impl Ws {
                 ]),
             ),
             ("bindings", Value::Arr(vec![Value::str("RACP-WS")])),
-            ("capabilities", Value::Obj(Vec::new())),
+            (
+                "capabilities",
+                Value::obj([("toolRelay", Value::Bool(true))]),
+            ),
             ("maxReceiveBytes", Value::Num(MAX_MESSAGE as f64)),
         ]);
         let r = self.call(0, rm::CONNECTION_INITIALIZE, params)?;
@@ -212,7 +244,7 @@ impl Ws {
     }
 }
 
-fn unavailable(msg: impl Into<String>) -> RpcError {
+pub(crate) fn unavailable(msg: impl Into<String>) -> RpcError {
     configured(RpcError::new(code::SLYYD_UNAVAILABLE, msg), true)
 }
 
@@ -226,7 +258,7 @@ pub fn configured(e: RpcError, configured: bool) -> RpcError {
     e.with_data(d.to_json())
 }
 
-fn rpc_error(e: proto::Error) -> RpcError {
+pub(crate) fn answer_error(e: proto::Error) -> RpcError {
     let r = RpcError::new(e.code, e.message);
     match e.data {
         Some(d) => r.with_data(d.to_json()),
@@ -290,11 +322,15 @@ fn final_state(f: &Fail) -> Option<LS> {
     }
 }
 
-enum Kind {
+pub(crate) enum Kind {
     /// `completion/stream` for the app stream `hid`, answering request `id`.
     Start(String, Value),
     /// `completion/cancel`; answer the app if it asked.
     Cancel(Option<(WeakWriter, Value)>),
+    /// A step of the app run with this key (runs.rs).
+    Run(u64, Step),
+    /// `turn/cancel`; answer the app if it asked.
+    CancelRun(Option<(WeakWriter, Value)>),
     Ping,
 }
 
@@ -309,40 +345,67 @@ struct Stream {
     cancel: bool,
 }
 
-struct Inner {
-    state: LS,
+pub(crate) struct Inner {
+    pub state: LS,
     racp: Option<String>,
-    max_frame: usize,
+    pub max_frame: usize,
+    /// This Slyyd serves sessions with relayed tools.
+    pub serves_runs: bool,
     /// Bumped by pair/unpair: the I/O thread reconnects.
     gen: u64,
-    queue: Vec<String>,
-    next_id: u64,
+    /// An app asked for something while the link was down: try again soon.
+    pub wanted: bool,
+    /// When the link last came up; taken when it goes down.
+    up: Option<Instant>,
+    pub queue: Vec<String>,
+    pub next_id: u64,
     pending: Vec<(u64, Instant, Kind)>,
     streams: Vec<Stream>,
     next_stream: u64,
+    pub runs: Vec<Run>,
+    pub audit: Arc<Audit>,
 }
 
 pub struct Link {
-    st: Shared,
-    inner: Mutex<Inner>,
+    pub(crate) st: Shared,
+    pub(crate) inner: Mutex<Inner>,
     /// Self-pipe: [read, write]. A byte wakes the I/O thread.
     wake: [RawFd; 2],
+    /// Initialized apps, for `link/changed`, and the status they know.
+    peers: Mutex<Vec<WeakWriter>>,
+    told: Mutex<String>,
     /// Random per process; request ids and idempotency keys are salt + counter.
     pub salt: String,
 }
 
-type Out = Vec<(Writer, String)>;
+pub(crate) type Out = Vec<(Writer, String)>;
 
-fn deliver(out: Out) {
+pub(crate) fn deliver(out: Out) {
     for (w, msg) in out {
         // The app may be gone; its streams are cancelled when its thread ends.
         let _ = rpc::write_message(&mut *w.lock().unwrap(), &msg);
     }
 }
 
+/// Answer `assist/cancel`. The run's end comes as its own event.
+fn cancelled(
+    reply: Option<(WeakWriter, Value)>,
+    res: Result<(), racp::RemoteError>,
+    out: &mut Out,
+) {
+    let Some((w, id)) = reply else { return };
+    if let Some(w) = w.upgrade() {
+        let msg = match res {
+            Ok(()) => rpc::result(id, Value::Obj(Vec::new())),
+            Err(e) => rpc::error(id, answer_error(assist::run_error(&e))),
+        };
+        out.push((w, msg));
+    }
+}
+
 impl Inner {
     /// Queue a request; `params.context` gets a key unique to this request.
-    fn enqueue(
+    pub fn enqueue(
         &mut self,
         salt: &str,
         method: &str,
@@ -415,7 +478,7 @@ impl Inner {
             }
             Err(e) => {
                 self.streams.remove(i);
-                rpc::error(id, rpc_error(hl::haven_error(&e)))
+                rpc::error(id, answer_error(hl::haven_error(&e)))
             }
         };
         if let Some(w) = w {
@@ -454,22 +517,34 @@ impl Link {
         }
         let mut salt = [0u8; 16];
         std::fs::File::open("/dev/urandom")?.read_exact(&mut salt)?;
-        Ok(Arc::new(Link {
+        let audit = st.lock().unwrap().audit.clone();
+        let link = Link {
             st,
             inner: Mutex::new(Inner {
                 state: LS::Unpaired,
                 racp: None,
                 max_frame: DEFAULT_MAX_FRAME,
                 gen: 0,
+                wanted: false,
+                up: None,
                 queue: Vec::new(),
                 next_id: 0,
                 pending: Vec::new(),
                 streams: Vec::new(),
                 next_stream: 0,
+                serves_runs: false,
+                runs: Vec::new(),
+                audit,
             }),
             wake: fds,
+            peers: Mutex::default(),
+            told: Mutex::default(),
             salt: hex(&salt),
-        }))
+        };
+        // The state at the start is not a change.
+        let now = link.status().to_json().to_json();
+        *link.told.lock().unwrap() = now;
+        Ok(Arc::new(link))
     }
 
     pub fn spawn(self: &Arc<Self>) -> io::Result<()> {
@@ -480,7 +555,7 @@ impl Link {
             .map(|_| ())
     }
 
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         unsafe { libc::write(self.wake[1], [1u8].as_ptr().cast(), 1) };
     }
 
@@ -532,7 +607,7 @@ impl Link {
     ) -> Result<(), RpcError> {
         let mut g = self.inner.lock().unwrap();
         if g.state != LS::Connected {
-            return Err(unavailable(format!("Slyyd link is {}", g.state.as_str())));
+            return Err(self.not_now(g));
         }
         let params = hl::completion_stream(p, class, app);
         g.next_stream += 1;
@@ -586,8 +661,9 @@ impl Link {
         None
     }
 
-    /// An app connection closed: cancel its open streams.
+    /// An app connection closed: cancel its open streams and runs.
     pub fn app_gone(&self, conn: u64) {
+        self.runs_gone(conn);
         let mut g = self.inner.lock().unwrap();
         let mut sids = Vec::new();
         g.streams.retain_mut(|s| {
@@ -615,8 +691,51 @@ impl Link {
         self.wake();
     }
 
+    /// The link is down, which an app that needs it shortens.
+    pub(crate) fn not_now(&self, mut g: MutexGuard<'_, Inner>) -> RpcError {
+        g.wanted = true;
+        let state = g.state.as_str().to_string();
+        drop(g);
+        self.wake();
+        unavailable(format!("Slyyd link is {state}"))
+    }
+
     fn set_state(&self, s: LS) {
         self.inner.lock().unwrap().state = s;
+        self.announce();
+    }
+
+    /// An app initialized: from now on it gets `link/changed`.
+    pub fn add_peer(&self, w: &Writer) {
+        let w = Arc::downgrade(w);
+        let mut peers = self.peers.lock().unwrap();
+        peers.retain(|p| p.strong_count() > 0 && !p.ptr_eq(&w));
+        peers.push(w);
+    }
+
+    /// Send `link/changed` to every initialized app if `link/status` now
+    /// says something new. Only the I/O thread calls this.
+    fn announce(&self) {
+        let now = self.status().to_json();
+        let text = now.to_json();
+        {
+            let mut told = self.told.lock().unwrap();
+            if *told == text {
+                return;
+            }
+            *told = text;
+        }
+        let note = rpc::notification(proto::notification::LINK_CHANGED, now);
+        let peers = self.peers.lock().unwrap().clone();
+        for p in peers {
+            let sent = p
+                .upgrade()
+                .is_some_and(|w| rpc::write_message(&mut *w.lock().unwrap(), &note).is_ok());
+            // Closed, or does not read: it must not hold the link up again.
+            if !sent {
+                self.peers.lock().unwrap().retain(|q| !q.ptr_eq(&p));
+            }
+        }
     }
 
     /// Wait for a wake byte or the socket, at most `timeout`. True if the
@@ -644,8 +763,29 @@ impl Link {
         fds[1].revents != 0
     }
 
+    /// Wait before the next attempt. A new pairing ends the wait at once, an
+    /// app that needs the link does after a second.
+    fn pause(&self, gen: u64, wait: Duration) {
+        let start = Instant::now();
+        loop {
+            let limit = {
+                let g = self.inner.lock().unwrap();
+                match g.gen == gen {
+                    false => return,
+                    true if g.wanted => wait.min(MIN_BACKOFF),
+                    true => wait,
+                }
+            };
+            let left = limit.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return;
+            }
+            self.wait(None, Some(left));
+        }
+    }
+
     fn run(&self) {
-        let mut backoff = Duration::from_secs(1);
+        let mut backoff = Backoff::default();
         // The pairing generation at which a revoked token or pin mismatch
         // stopped retrying: only a new pairing starts again.
         let mut blocked = None;
@@ -662,8 +802,9 @@ impl Link {
                 continue;
             }
             self.set_state(LS::Connecting);
-            let t = Instant::now();
+            self.inner.lock().unwrap().wanted = false;
             let f = self.session(&p, gen);
+            let up = self.inner.lock().unwrap().up.take();
             eprintln!("havend: Slyyd link: {f}");
             match final_state(&f) {
                 Some(state) => {
@@ -672,12 +813,12 @@ impl Link {
                 }
                 None => {
                     self.fail_all(LS::Connecting);
-                    if t.elapsed() > MAX_BACKOFF {
-                        backoff = Duration::from_secs(1); // it was up for a while
-                    }
                     if !matches!(f, Fail::Changed) {
-                        self.wait(None, Some(backoff));
-                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        let mut r = [0; 4];
+                        let _ = std::fs::File::open("/dev/urandom")
+                            .and_then(|mut f| f.read_exact(&mut r));
+                        let up = up.map_or(Duration::ZERO, |t| t.elapsed());
+                        self.pause(gen, backoff.after(up, u32::from_ne_bytes(r)));
                     }
                 }
             }
@@ -702,7 +843,7 @@ impl Link {
                 match k {
                     Kind::Start(hid, id) => {
                         if let Some(w) = g.stream(&hid).and_then(|i| g.streams[i].w.upgrade()) {
-                            out.push((w, rpc::error(id, rpc_error(gone()))));
+                            out.push((w, rpc::error(id, answer_error(gone()))));
                         }
                     }
                     Kind::Cancel(Some((w, id))) => {
@@ -711,9 +852,15 @@ impl Link {
                             out.push((w, rpc::result(id, r)));
                         }
                     }
+                    Kind::CancelRun(Some((w, id))) => {
+                        if let Some(w) = w.upgrade() {
+                            out.push((w, rpc::result(id, Value::Obj(Vec::new()))));
+                        }
+                    }
                     _ => {}
                 }
             }
+            g.fail_runs(&gone, &mut out);
             for s in std::mem::take(&mut g.streams) {
                 if let (Some(_), Some(w)) = (s.racp, s.w.upgrade()) {
                     let d = proto::ChatDeltaParams {
@@ -728,6 +875,7 @@ impl Link {
             }
         }
         deliver(out);
+        self.announce();
     }
 
     fn session(&self, p: &Paired, gen: u64) -> Fail {
@@ -755,6 +903,8 @@ impl Link {
                 return Fail::Changed;
             }
             g.state = LS::Connected;
+            g.up = Some(Instant::now());
+            g.serves_runs = assist::served(&init);
             g.racp = init
                 .get("protocolVersion")
                 .and_then(Value::as_str)
@@ -765,6 +915,7 @@ impl Link {
                 .and_then(Value::as_f64)
                 .map_or(DEFAULT_MAX_FRAME, |n| n as usize);
         }
+        self.announce();
         eprintln!("havend: connected to Slyyd at {}", ep.url.host_header());
         let fd = ws.conn.socket().as_raw_fd();
         let mut next_ping = Instant::now() + PING_EVERY;
@@ -810,6 +961,10 @@ impl Link {
                     };
                     match k {
                         Kind::Start(hid, id) => g.started(&self.salt, &hid, id, Err(e), &mut out),
+                        Kind::Run(key, step) => {
+                            g.run_unanswered(&self.salt, key, step, e, &mut out)
+                        }
+                        Kind::CancelRun(reply) => cancelled(reply, Err(e), &mut out),
                         Kind::Cancel(Some((w, id))) => {
                             if let Some(w) = w.upgrade() {
                                 let r = Value::obj([("cancelled", Value::Bool(false))]);
@@ -850,11 +1005,17 @@ impl Link {
     fn on_message(&self, text: &str) {
         let Ok(v) = json::parse(text) else { return };
         let mut out = Vec::new();
+        let null = Value::Null;
         {
             let mut g = self.inner.lock().unwrap();
             if let Some(m) = v.get("method").and_then(Value::as_str) {
                 if let Some(id) = v.get("id") {
-                    // A server request (approval/request, ...): Haven takes none.
+                    if m == racp::server_request::TOOL_EXECUTE {
+                        g.tool_execute(id.clone(), v.get("params").unwrap_or(&null), &mut out);
+                        drop(g);
+                        return deliver(out);
+                    }
+                    // Any other server request (approval/request, ...).
                     let data = racp::RemoteError {
                         code: racp::error_code::METHOD_NOT_FOUND.into(),
                         message: format!("Haven does not handle {m}"),
@@ -869,13 +1030,14 @@ impl Link {
                     if let Some(p) = v.get("params") {
                         g.delta(p, &mut out);
                     }
+                } else if m == racp::notification::SESSION_EVENT {
+                    g.run_event(&self.salt, v.get("params").unwrap_or(&null), &mut out);
                 }
             } else if let Some(id) = v.get("id").and_then(Value::as_f64) {
                 let Some(i) = g.pending.iter().position(|p| p.0 as f64 == id) else {
                     return;
                 };
                 let (_, _, k) = g.pending.remove(i);
-                let null = Value::Null;
                 let res = match v.get("error") {
                     Some(e) => Err(hl::remote_error(e)),
                     None => Ok(v.get("result").unwrap_or(&null)),
@@ -893,12 +1055,14 @@ impl Link {
                                         Value::obj([("cancelled", Value::Bool(b == Some(true)))]),
                                     )
                                 }
-                                Err(e) => rpc::error(id, rpc_error(hl::haven_error(&e))),
+                                Err(e) => rpc::error(id, answer_error(hl::haven_error(&e))),
                             };
                             out.push((w, msg));
                         }
                     }
                     Kind::Cancel(None) => {}
+                    Kind::Run(key, step) => g.run_step(&self.salt, key, step, res, &mut out),
+                    Kind::CancelRun(reply) => cancelled(reply, res.map(|_| ()), &mut out),
                 }
             }
         }
@@ -911,6 +1075,7 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::State;
 
     #[test]
     fn revoked_and_pin_mismatch_stop_retrying() {
@@ -920,5 +1085,57 @@ mod tests {
         assert_eq!(final_state(&Fail::Closed(Some(1001))), None);
         assert_eq!(final_state(&Fail::Refused(503)), None);
         assert_eq!(final_state(&Fail::Io("reset".into())), None);
+    }
+
+    #[test]
+    fn waits_double_up_to_a_limit_and_half_of_each_is_random() {
+        let s = Duration::from_secs;
+        let none = Duration::ZERO;
+        let (mut low, mut high) = (Backoff::default(), Backoff::default());
+        for full in [1, 2, 4, 8, 16, 30, 30] {
+            assert_eq!(low.after(none, 0), s(full) / 2);
+            let most = high.after(none, u32::MAX);
+            assert!(most <= s(full) && most > s(full) - Duration::from_millis(1));
+        }
+        // Up for less than the last wait: a server that comes and goes.
+        assert_eq!(low.after(s(29), 0), s(15));
+        // Up for longer: start over.
+        assert_eq!(low.after(s(31), 0), s(1) / 2);
+        assert_eq!(low.after(none, 0), s(1));
+    }
+
+    #[test]
+    fn an_app_that_does_not_read_holds_the_link_up_once() {
+        let dir = std::env::temp_dir().join(format!("haven-link-deaf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let st = Arc::new(Mutex::new(State::load(dir.clone()).unwrap()));
+        let p = Paired {
+            url: "wss://dart.example.com/v1/racp/ws".into(),
+            spki: None,
+            spki_next: None,
+            device_id: "d1".into(),
+        };
+        st.lock().unwrap().set_paired(Some(p)).unwrap();
+        let link = Link::new(st).unwrap();
+        let (near, _far) = UnixStream::pair().unwrap();
+        let limit = Duration::from_millis(300);
+        near.set_write_timeout(Some(limit)).unwrap();
+        let w: Writer = Arc::new(Mutex::new(BufWriter::new(near)));
+        link.add_peer(&w);
+        link.add_peer(&w);
+        assert_eq!(link.peers.lock().unwrap().len(), 1, "told once");
+        let mut slow = 0;
+        for i in 0..5000 {
+            let t = Instant::now();
+            link.set_state(if i % 2 == 0 {
+                LS::Connecting
+            } else {
+                LS::Connected
+            });
+            slow += u32::from(t.elapsed() > limit / 2);
+        }
+        assert_eq!(slow, 1);
+        assert!(link.peers.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,12 +10,14 @@
 #[cfg(not(target_os = "macos"))]
 compile_error!("havend is macOS only (hub ADR 0011); haven-core stays portable");
 
+mod audit;
 mod install;
 mod keystore;
 mod link;
 mod net;
 mod paths;
 mod peer;
+mod runs;
 mod server;
 mod state;
 mod tls;

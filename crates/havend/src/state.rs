@@ -7,6 +7,7 @@
 //! the write succeeded. Nothing here writes to a socket: callers get the
 //! waiting connections back and notify them after releasing the state lock.
 
+use crate::audit::{self, Audit};
 use haven_core::grants::{Ask, Store};
 use haven_core::json::{self, Value};
 use haven_core::{crypto, link};
@@ -116,6 +117,7 @@ pub struct State {
     /// Developer override (`config/set slyyd`); a pairing wins over it.
     pub slyyd: Option<Slyyd>,
     pub paired: Option<Paired>,
+    pub audit: Arc<Audit>,
 }
 
 pub type Shared = Arc<Mutex<State>>;
@@ -171,7 +173,9 @@ impl State {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (None, None),
             Err(e) => return Err(e),
         };
+        let audit = Arc::new(Audit::new(dir.join("audit.jsonl")));
         Ok(State {
+            audit,
             dir,
             grants,
             pending: Vec::new(),
@@ -191,6 +195,10 @@ impl State {
         let revoked = next.revoke(app);
         self.write_grants(&next)?;
         self.grants = next;
+        if revoked {
+            self.audit
+                .write("grant.revoked", [("app", audit::name(app))]);
+        }
         Ok(revoked)
     }
 
@@ -214,7 +222,18 @@ impl State {
 
     pub fn set_paired(&mut self, p: Option<Paired>) -> io::Result<()> {
         self.write_config(&self.slyyd, &p)?;
-        self.paired = p;
+        let was = std::mem::replace(&mut self.paired, p);
+        if let Some(p) = &self.paired {
+            let more = [
+                ("device", audit::name(&p.device_id)),
+                ("url", audit::name(&p.url)),
+                ("pinned", Value::Bool(p.spki.is_some())),
+            ];
+            self.audit.write("device.paired", more);
+        } else if let Some(p) = was {
+            let device = [("device", audit::name(&p.device_id))];
+            self.audit.write("device.unpaired", device);
+        }
         Ok(())
     }
 
@@ -288,6 +307,18 @@ impl State {
         self.write_grants(&next)?;
         self.grants = next;
         let (_, p) = self.pending.remove(i);
+        let event = if allow {
+            "grant.allowed"
+        } else {
+            "grant.denied"
+        };
+        let classes = p.ask.classes.iter().map(Value::str).collect();
+        let more = [
+            ("app", audit::name(&p.app)),
+            ("classes", Value::Arr(classes)),
+            ("agent", Value::Bool(p.ask.agent)),
+        ];
+        self.audit.write(event, more);
         Ok(Some(p.waiters.iter().filter_map(Weak::upgrade).collect()))
     }
 }

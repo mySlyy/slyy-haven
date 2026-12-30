@@ -76,7 +76,7 @@ Haven talks only to Slyyd, never to `pi` directly.
 | L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only | Phase 3 |
 | M1 | `chat/stream` → RACP `completion/stream` (classes fast, smart; vision / embed error until RACP has them), idempotent, `app` = caller's app key | Phase 3 |
 | M2 | `chat/cancel` → `completion/cancel`; an app's streams are cancelled when it disconnects | Phase 3 |
-| A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | After phase 3; needs hub spec 002 |
+| A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | Runs, cancel and app tools done; `assist/confirm` waits for slyyd W1-W3 |
 | F1 | One-way folder sync desktop → DART, files over 25 MB skipped, per-folder grant period (P11, P12, P23 open) | Later |
 | U1 | Usage per app, class and day (metered in Slyyd per app key, P8) | Later |
 | D1 | `haven doctor`: socket, state, grants, link state, Slyyd reachability; never a secret | Done (link state: phase 3) |
@@ -113,6 +113,8 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14).
 - State: `~/Library/Application Support/Slyy Haven`: `grants.json`,
   `config.json`; 0700 / 0600, atomic writes; no secrets. The device token is in the Keychain only.
+- `audit.jsonl` in the same folder (0600): one line per pairing, consent decision and relayed or refused app
+  tool, with app and agent, never content (hub spec 002, rule 10). It stays on this computer until P10 is decided.
 - Not installed: apps hide AI features. Too old / too new: `PROTOCOL_MISMATCH`; apps never downgrade Haven.
 - Self-update from a signed feed: not built; feed format and signing key not decided.
 
