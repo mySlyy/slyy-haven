@@ -2,6 +2,13 @@
 
 State of 30 December 2026. Branch `ci/small-haven`; code at [`a866379`](https://github.com/mySlyy/slyy-haven/commit/a8663796a90c1ea493962d0ebbdea052f86dfd47). macOS development by the previous owner has stopped. This file is the entry point for the new macOS owner.
 
+**Updated on 30 December 2026, about 17:00 UTC**, after the first version of this file:
+
+- #16 to #21 were merged into `main` ([3.1](#31-merged-on-30-december-2026-16-to-21)).
+- The installer branches are on GitHub ([section 8](#8-installer-in-the-desktop-apps)).
+- [#22](https://github.com/mySlyy/slyy-haven/pull/22) solves the same task as the installer in another way. **Choose one before merging either** ([8.1](#81-two-designs-for-one-task-22-and-the-installer)).
+- ADR 0019 and 0020 are in [handover/](handover) as files ([section 13](#13-what-is-not-in-this-repository)).
+
 Facts are marked where it matters: **[Mac]** seen on a real macOS runner, **[Linux]** tested on Linux with stand-ins for macOS, **[estimate]** calculated, not measured.
 
 ## Contents
@@ -28,7 +35,7 @@ There are two versions of the macOS app:
 
 | | Haven 0.3.2 | Haven Lite (100 KB) |
 | --- | --- | --- |
-| Where | Pull requests [#16](https://github.com/mySlyy/slyy-haven/pull/16) to [#21](https://github.com/mySlyy/slyy-haven/pull/21) | This branch, no pull request |
+| Where | `main`, through pull requests [#16](https://github.com/mySlyy/slyy-haven/pull/16) to [#21](https://github.com/mySlyy/slyy-haven/pull/21) | This branch, no pull request |
 | State | Works, CI green on macOS 15 | **Does not work on a Mac yet** |
 | Download, signed | 245,562 bytes | 91,888 bytes |
 | `havend`, signed | 248,880 bytes | 97,872 bytes |
@@ -36,13 +43,14 @@ There are two versions of the macOS app:
 
 **The blocker.** When launchd starts the installed, signed Haven Lite daemon, it refuses its own `havend call`. The same build started from a shell, before installation, accepts it. The app therefore shows "Haven could not start". See [9.3](#93-open-defect-the-daemon-refuses-its-own-program-under-launchd).
 
-**Production readiness.** Neither version is ready for customers. 0.3.2 is a release candidate: it needs review, three decisions, a test on a real Mac against a real DART, and a published server that can pair. Haven Lite is an experiment.
+**Production readiness.** Neither version is ready for customers. 0.3.2 is a release candidate: it is merged, but still needs three decisions, a test on a real Mac against a real DART, and a published server that can pair. Haven Lite is an experiment.
 
 **Do first**
 
 1. Fix the launchd defect. Until then no other Haven Lite result on a Mac counts.
 2. Get decisions on ADR 0018 and 0019, including the 56-bit pairing secret ([5.4](#54-pending-security-decisions)). They decide which of the two versions ships.
 3. Get the pairing commands of slyyd published ([section 10](#10-server-side-dependencies)). Without them no Haven can pair with a published server.
+4. Choose between #22 and the installer branches ([8.1](#81-two-designs-for-one-task-22-and-the-installer)).
 
 ## 2. Development history
 
@@ -80,9 +88,11 @@ There are two versions of the macOS app:
 
 ## 3. Pull requests
 
-### 3.1 Open: #16 to #21
+### 3.1 Merged on 30 December 2026: #16 to #21
 
-All are stacked: each one targets the branch of the one before. All are open, unreviewed, mergeable, with the checks `portable`, `fuzz` and `macos` green on the head commit.
+The macOS owner merged all six into `main`, with merge commits, so `main` contains every head commit below. `main` is at [`082005f`](https://github.com/mySlyy/slyy-haven/commit/082005f0e7fec5adf701231bb3e09a98589084a2), version 0.3.2. When this was written, `portable` and `fuzz` had passed on that commit and `macos` was still waiting for a runner. ADRs 0016, 0017 and 0018, which describe what #17, #18 and #21 do, are still drafts in the hub ([4.6](#46-architecture-decisions)).
+
+The table shows the state before the merge. The pull requests were stacked: each one was written on the branch of the one before.
 
 | PR | Branch → base | Head | CI | Contents | Depends on |
 | --- | --- | --- | --- | --- | --- |
@@ -93,7 +103,9 @@ All are stacked: each one targets the branch of the one before. All are open, un
 | [#20](https://github.com/mySlyy/slyy-haven/pull/20) Download and havend below 250 KB each, less memory (draft) | `feat/250-kb` → `feat/clearer-states` | `c1f4582` | [passed](https://github.com/mySlyy/slyy-haven/actions/runs/52514860468) | Size and memory work, CI limits | #19 |
 | [#21](https://github.com/mySlyy/slyy-haven/pull/21) Proposal: trust a server at an IP address by its key (draft) | `feat/ip-trust` → `feat/250-kb` | `ce0a395` | [passed](https://github.com/mySlyy/slyy-haven/actions/runs/52605175617) | Direct IP connection next to host names | #20, ADR 0018 |
 
-**Recommendations.** None of this has been carried out.
+**Open now:** [#22](https://github.com/mySlyy/slyy-haven/pull/22) `feat/shared-lifecycle` → `main`, head `b37edd1`, version 0.3.3, by the macOS owner. See [8.1](#81-two-designs-for-one-task-22-and-the-installer).
+
+**Recommendations from before the merge**, kept for the reasons they give. The rows for #16 to #21 are done. Because `main` now has them, this branch merges into `main` without a conflict (checked with `git merge-tree`, not built), and a pull request for it can target `main`.
 
 | PR | Recommendation | Why |
 | --- | --- | --- |
@@ -108,9 +120,9 @@ Overlap: #18 (code format) and #21 (trust) are replaced by `crates/haven-lite` i
 
 With squash merges, retarget and rebase the next pull request after each merge. Otherwise it shows the merged commits again.
 
-### 3.2 Merged: #1 to #15
+### 3.2 Merged before: #1 to #15
 
-`main` is at [`2a9f38f`](https://github.com/mySlyy/slyy-haven/commit/2a9f38fe385cf713dff781f58d5b906d6f65d899).
+After these, `main` was at [`2a9f38f`](https://github.com/mySlyy/slyy-haven/commit/2a9f38fe385cf713dff781f58d5b906d6f65d899).
 
 | PR | Contents |
 | --- | --- |
@@ -235,8 +247,8 @@ Files of the small daemon, all in `crates/haven-lite/src`:
 | 0016 | One short pairing code (`slyy_...`) | proposed, [hub #22](https://github.com/mySlyy/.github/pull/22), draft |
 | 0017 | Haven gets a window | proposed, [hub #24](https://github.com/mySlyy/.github/pull/24), draft |
 | 0018 | A DART at an IP address is trusted by its key | proposed, [hub #23](https://github.com/mySlyy/.github/pull/23), draft |
-| 0019 | Typed code, only the key counts. Amends 0005, 0016, 0018 | proposed, **not published** |
-| 0020 | Every desktop app brings Haven along | proposed, **not published** |
+| 0019 | Typed code, only the key counts. Amends 0005, 0016, 0018 | proposed, no hub pull request; [patch](handover/adr-0018-0019-trust.patch) |
+| 0020 | Every desktop app brings Haven along | proposed, no hub pull request; [patch](handover/adr-0020-installer.patch). Point 6 contradicts #22 |
 
 Haven Lite implements 0019 and therefore departs from the accepted ADR 0005.
 
@@ -417,14 +429,14 @@ Memory cannot go below 250 KB on macOS: a program that does nothing but sleep ta
 
 ## 8. Installer in the desktop apps
 
-Goal: a user installs Mailr or Writer and gets Haven with it, once per Mac, always the newest version. This is separate work. **All of it is on local branches that are not on GitHub.** [Section 13](#13-what-is-not-in-this-repository) says how to get it.
+Goal: a user installs Mailr or Writer and gets Haven with it, once per Mac, always the newest version. This is separate work, finished as far as it can be without a Mac. The code is on GitHub, as branches without pull requests. ADR 0020 is in [handover/](handover).
 
 | Repository | Branch | Head | Based on | Contents |
 | --- | --- | --- | --- | --- |
-| slyy-haven | `feat/shared-installer` | `325a5cf` | `c1f4582` (#20) | `crates/haven-installer`, `docs/desktop_apps.md`, scripts, CI steps |
-| slyy-mailr | `feat/bring-haven` | `ea4c00d` | `e84505f` (`main-mac`, 1.15.7) | Starts the installer, then connects (`App/Sources/AppModel.swift`); download step in `build.yml` |
-| Writer | `feat/bring-haven` | `5003a9d` | `889e623` (`main`, 0.1.8) | Starts the installer (`App/Sources/SlyyWriterApp.swift`); download step in `build.yml` |
-| hub | `adr/shared-haven-installer` | `71b3cef` | `39b5770` | ADR 0020 |
+| slyy-haven | [`feat/shared-installer`](https://github.com/mySlyy/slyy-haven/tree/feat/shared-installer) ([changes](https://github.com/mySlyy/slyy-haven/compare/main...feat/shared-installer)) | [`325a5cf`](https://github.com/mySlyy/slyy-haven/commit/325a5cfdb84a0586ce2c52b461c358d536bef576) | `c1f4582` (#20) | `crates/haven-installer`, `docs/desktop_apps.md`, scripts, CI steps |
+| slyy-mailr | [`feat/bring-haven`](https://github.com/mySlyy/slyy-mailr/tree/feat/bring-haven) ([changes](https://github.com/mySlyy/slyy-mailr/compare/main-mac...feat/bring-haven)) | [`ea4c00d`](https://github.com/mySlyy/slyy-mailr/commit/ea4c00d1a4dc77824c8434dc9a1d06406b5b136e) | `e84505f` (`main-mac`, 1.15.7) | Starts the installer, then connects (`App/Sources/AppModel.swift`); download step in `build.yml` |
+| Writer | [`feat/bring-haven`](https://github.com/mySlyy/Writer/tree/feat/bring-haven) ([changes](https://github.com/mySlyy/Writer/compare/main...feat/bring-haven)) | [`5003a9d`](https://github.com/mySlyy/Writer/commit/5003a9d8a7fe09597ac4caea15207c0dad9aa8a1) | `889e623` (`main`, 0.1.8) | Starts the installer (`App/Sources/SlyyWriterApp.swift`); download step in `build.yml` |
+| hub | `adr/shared-haven-installer`, not on GitHub: no write access. [Patch](handover/adr-0020-installer.patch), [bundle](handover/adr-0020-installer.bundle) | `71b3cef` | `39b5770` | ADR 0020 |
 
 ```
 Slyy Mailr.app / Slyy Writer.app                         sandboxed
@@ -447,22 +459,73 @@ Slyy Mailr.app / Slyy Writer.app                         sandboxed
 | Removing an app | Haven stays |
 | Uninstalling Haven | Only from Haven. The next app start installs it again, not paired |
 
-**Tested** [Linux]: `cargo test -p haven-installer` passes. `scripts/installer_test.py` passes 40 of 40 situations with the real installer and stand-ins for signatures, `launchctl` and Haven. WriterKit's tests pass. Of 356 tests of SlyyMailKit 25 were skipped and **3 failed; the cause was not established**, so check them on a Mac against `main-mac`.
+**Tested** [Linux]: `cargo test -p haven-installer` passes. `scripts/installer_test.py` passes 40 of 40 situations with the real installer and stand-ins for signatures, `launchctl` and Haven. WriterKit's tests pass. Of 356 tests of SlyyMailKit 25 were skipped and one failed, `CleanCopyTests.testStylesAndCommentsAreNotText`, with 3 failed assertions. It fails in the same way on an unchanged `main-mac` on Linux, so the branch did not cause it. The branch also changes how Mailr reads contact cards (`ContentLine.swift`, `VCard.swift`), to stay within the line limit. Old and new code gave the same result for 300,000 generated cards.
 
 **Not tested**: anything on a Mac. `scripts/installer_check.py` (two sandboxed apps, real signatures, launchd) has never run. slyy-desktop has nothing yet. Writer brings Haven but does not use it.
 
 To reproduce, on the branch: `cargo test -p haven-installer`, then `cargo build -p haven-installer && python3 scripts/installer_test.py target/debug/SlyyHavenInstaller`.
 
-**To finish**
+**Where the code is**, in `feat/shared-installer`:
 
-1. Push the four branches. Pushing starts no CI in slyy-haven: open a pull request or start `ci.yml` by hand. `installer_check.py` is part of it.
+| File | What |
+| --- | --- |
+| `crates/haven-installer/src/install.rs` | The rules: lock, choice between versions, swap, start, way back |
+| `crates/haven-installer/src/version.rs` | Order of versions |
+| `crates/haven-installer/src/agent.rs` | The launch agent. Same file as Haven 0.3.2 writes, plus `HAVEN_VERSION` |
+| `crates/haven-installer/src/os/macos.rs`, `os/stand_in.rs` | Signature, `launchctl`, swap and XPC on a Mac; stand-ins for the tests on Linux |
+| `packaging/macos/Installer-Info.plist`, `scripts/installer-macos.sh` | Build of the XPC service |
+| `scripts/installer_test.py`, `scripts/installer_check.py` | 40 situations on Linux; the check on a Mac |
+| `docs/desktop_apps.md` | The guide for app developers |
+
+**Integration in Mailr and Writer.** The branches contain all of it:
+
+1. The step "Bring Slyy Haven along" in `build.yml` downloads `slyy-haven-installer-<version>.zip` from the release `v<version>` of slyy-haven, checks its SHA-256 and signature, and puts `SlyyHavenInstaller.xpc` into `Contents/XPCServices`. It runs before the app is signed. **Do not sign the service again**: it keeps the signature from slyy-haven.
+2. `HAVEN_VERSION` (without `v`) and `HAVEN_SHA256` at the top of `build.yml` turn the step on. Both are empty, so the apps build as before. The message in point 3 is then sent to a service that is not there and gets an error at once, by the documentation of XPC; not seen on a Mac.
+3. The app sends one empty XPC message to `ai.slyy.haven.installer` when it starts. Mailr waits for the reply before it connects to Haven (`installHaven` in `AppModel.swift`). Writer does not wait (`SlyyWriterApp.swift`). The code to copy for another app is in `docs/desktop_apps.md` on the branch.
+4. Both repositories have a limit for lines of Swift. The branches are at 33,799 of 33,800 in Mailr and 1,300 of 1,300 in Writer. Count again after merging other work.
+
+**To finish**, if the installer is chosen ([8.1](#81-two-designs-for-one-task-22-and-the-installer)):
+
+1. Open a pull request for `feat/shared-installer` against `main`, or start `ci.yml` on it by hand. Pushing the branches started no CI. `installer_check.py` is part of `ci.yml`. The branch merges into the present `main` without a conflict (checked with `git merge-tree`, not built).
 2. Decide ADR 0020 and whether uninstalling Haven should count for all apps.
 3. Publish a Haven release with `slyy-haven-installer-<version>.zip`.
 4. Set `HAVEN_VERSION` and `HAVEN_SHA256` in `build.yml` of Mailr and Writer. Both are empty now, which builds the apps without Haven.
 5. Check once by hand on a real Mac that updating Haven from Mailr raises no question (App Management).
-6. For Haven Lite: give it a version above 0.3.2, tell users paired by host name before, adapt `INSTALLER_LIMIT`, and release no larger Haven with a higher version later.
+6. For Haven Lite: fix the launchd defect first. By its code, the installer takes a Haven back that does not answer within 20 seconds, so it would undo this one. Then give it a version above 0.3.2, or above 0.3.3 if #22 is released, tell users paired by host name before, adapt `INSTALLER_LIMIT`, and release no larger Haven with a higher version later.
 
 Added to each app: about 360,000 bytes installed and 270,000 to download with 0.3.2, about 135,000 to download with Haven Lite [estimate].
+
+**Known limits**
+
+- Several users on one Mac: only the user who installed Haven in `/Applications` can update it there. The others go on with it, even if it is older.
+- An update restarts Haven and ends an answer that is being written.
+- A Haven installed by hand that is older than the one in an app stays only until the next Slyy app starts. To take back a bad release, publish the old code under a higher version.
+- Apple silicon only.
+
+### 8.1 Two designs for one task: #22 and the installer
+
+[#22](https://github.com/mySlyy/slyy-haven/pull/22) and `feat/shared-installer` were written at the same time. Both put one shared Haven into the Applications folder, the newest version wins, a damaged or foreign copy is replaced, and nothing is ever downgraded. They differ in the rest. This comparison is from reading the code of `b37edd1` and `325a5cf`. Neither had a finished CI run on a Mac yet: the run for #22 ([52792999304](https://github.com/mySlyy/slyy-haven/actions/runs/52792999304)) was waiting when this was written.
+
+| | #22 `feat/shared-lifecycle` | `feat/shared-installer` |
+| --- | --- | --- |
+| Who installs | Haven itself: the app opens a complete `Slyy Haven.app` in its `Contents/Helpers`, which copies itself | A separate XPC service in the app's `Contents/XPCServices` |
+| Code | About 220 lines of Swift in Haven's own app | A Rust program of its own |
+| The user sees | Haven's window | Nothing |
+| New version does not start | It stays | The version before comes back |
+| Several apps at once | No lock | File lock |
+| Last Slyy app removed | **Haven removes itself after 5 minutes**, with pairing and key. A second launch agent, `ai.slyy.haven.watch`, starts for this at login and at changes in the Applications folders | **Haven stays** (ADR 0020, point 6) |
+| Called from a sandboxed app | Not covered: the check in CI opens Haven from a shell | Covered by `installer_check.py`, never run |
+| Change in Mailr and Writer | None written yet | On the branches above. They fit **only** this design |
+| Window | SwiftUI | Either; Haven Lite too |
+
+They conflict in `docs/user_guide.md` and `docs/user_guide.de.md` only, so git does not point out the contradiction.
+
+To decide, by the macOS owner with the owners of Mailr, Writer and Windows:
+
+1. **Which design.** If #22: do not merge the two `feat/bring-haven` branches as they are. The apps then need a step that puts `Slyy Haven.app` into `Contents/Helpers`, and a call that opens it. Worth taking over from the installer: the check with two sandboxed apps, the way back when a new version does not start, and the list of situations in `installer_test.py`. If the installer: close #22 or reduce it to the removal with the last app.
+2. **What happens when the last app goes.** #22 and ADR 0020 say the opposite. Windows has to follow the same rule, so write it into the ADR.
+3. **What uninstalling Haven means** while other Slyy apps are there. With the installer, the next app start brings it back, not paired.
+4. **Which Haven ships first**, 0.3.x or Haven Lite. #22 is written for the SwiftUI window, which Haven Lite does not have.
 
 ## 9. Testing and known issues
 
@@ -560,7 +623,7 @@ Keep the rule that everything except a clear yes is a refusal. Do not work aroun
 
 | Issue | Reproduce | State |
 | --- | --- | --- |
-| Nightly fuzzing on `main` fails now and then ([example](https://github.com/mySlyy/slyy-haven/actions/runs/52733274527)) | `cargo fuzz` on the targets in [fuzz](fuzz) | #16 fixes one finding, a crash in the pairing time. Whether every nightly failure has this cause was not checked |
+| Nightly fuzzing on `main` failed now and then before #16 was merged ([example](https://github.com/mySlyy/slyy-haven/actions/runs/52733274527)) | `cargo fuzz` on the targets in [fuzz](fuzz) | #16 fixes one finding, a crash in the pairing time. Whether every nightly failure has this cause was not checked |
 | `haven uninstall` of 0.1.0 leaves the socket file behind | see the release notes | harmless |
 | 0.3.2 without #21 refuses a server that signed its own certificate | pair with an IP address | intended, ADR 0005 |
 
@@ -626,13 +689,15 @@ The macOS owner owns this repository's `havend`, `haven-lite`, `window`, `macos`
 | Trust: only the server's key counts | [conn.rs](crates/haven-lite/src/conn.rs) | Same rule and same order: compare first, then send |
 | Limits, timeouts, permission rules | [link.rs](crates/haven-lite/src/link.rs), [runs.rs](crates/haven-lite/src/runs.rs), [state.rs](crates/haven-lite/src/state.rs) | Same behaviour |
 | Texts and states of the window | [de.lproj](window/de.lproj/Localizable.strings), [main.m](window/main.m) | Same words, native look |
-| Update rules | `version.rs` and the situations of `installer_test.py` in the installer branch | Same rules |
+| Update rules | `version.rs` and the situations of `installer_test.py` in [`feat/shared-installer`](https://github.com/mySlyy/slyy-haven/tree/feat/shared-installer), or `SharedHaven.swift` in #22 | Same rules, also for removing the last app. Decide first: [8.1](#81-two-designs-for-one-task-22-and-the-installer) |
 
 | Code | On Windows |
 | --- | --- |
 | `code.rs`, `json.rs`, `text.rs`, `runs.rs`, most of `state.rs`, the protocol part of `link.rs` and `conn.rs` | Reusable after separating file and socket calls |
 | `os.rs` | The place for a Windows part, as `macos.rs` and the Linux stand-in show |
 | `macos.rs`, `keychain.rs`, `sys.rs`, `peer.rs`, the poll loop in `server.rs`, `window/` | New: Schannel, Credential Manager or DPAPI, named pipe, Authenticode, Win32 |
+
+`docs/desktop_apps.md` in the installer branch has a table of what each installer rule needs on Windows.
 
 The user should see the same on both systems: open the app, type one code, allow an app once, connected again by itself after that.
 
@@ -644,11 +709,11 @@ The user should see the same on both systems: open the app, type one code, allow
 | --- | --- | --- | --- |
 | 1 | Fix the launchd defect | macOS | [peer.rs](crates/haven-lite/src/peer.rs#L62), [sys.rs](crates/haven-lite/src/sys.rs#L225), [9.3](#93-open-defect-the-daemon-refuses-its-own-program-under-launchd) |
 | 2 | Decide ADR 0018 and 0019, with the 56-bit secret | architecture and security | [5.4](#54-pending-security-decisions) |
-| 3 | Merge #16; decide 0016 and 0017, then #17 to #20 | repository maintainer | [section 3](#3-pull-requests) |
+| 3 | Done: #16 to #21 are merged. Left: decide ADR 0016 and 0017, whose code is now in `main` | architecture | [section 3](#3-pull-requests) |
 | 4 | Publish the slyyd commits | slyyd maintainer | [section 10](#10-server-side-dependencies) |
 | 5 | All steps of `small.yml` green, measure memory | macOS | [small_mac_check.py](scripts/small_mac_check.py) |
 | 6 | Test on a person's Mac with a real DART | macOS | [9.5](#95-before-a-production-release) |
-| 7 | Push the installer branches and run them on a Mac | macOS, with the owners of Mailr and Writer | [section 8](#8-installer-in-the-desktop-apps) |
+| 7 | Choose between #22 and the installer, then run the chosen one on a Mac from a sandboxed app. The branches are pushed | macOS, with the owners of Mailr and Writer | [8.1](#81-two-designs-for-one-task-22-and-the-installer) |
 | 8 | Bring spec, release guide and user guides up to Haven Lite, if it ships | macOS | [docs](docs) |
 | 9 | Remove `crates/havend` and `macos/`, if Haven Lite ships | macOS | after a release that users have |
 | 10 | Haven for Windows | Windows | [section 11](#11-windows-alignment) |
@@ -658,10 +723,10 @@ The user should see the same on both systems: open the app, type one code, allow
 | Part | State |
 | --- | --- |
 | `havend` 0.1.0 | Released, terminal only, no agent runs |
-| Haven 0.3.2, #16 to #20 | Release candidate. Works in CI, not tested with a real DART by users, not approved |
-| Direct IP, #21 | Proposal. Works in CI, trust change not approved |
+| Haven 0.3.2, #16 to #20 | Release candidate, in `main`. Works in CI, not tested with a real DART by users |
+| Direct IP, #21 | In `main`. Works in CI. ADR 0018 for the trust change is still a draft |
 | Haven Lite | Experiment. Does not work under launchd |
-| Installer in apps | Experiment. Never ran on a Mac |
+| Installer in apps | Two designs, #22 and the installer branches. The installer never ran on a Mac |
 | `slyyd pair --typed` | Prototype, local |
 
 **Technical debt and limits**
@@ -677,27 +742,45 @@ The user should see the same on both systems: open the app, type one code, allow
 
 **Security.** The device token only leaves the Keychain after the server's key has been checked. Codes and tokens are not logged. Apps are identified by signature, not by name. Nobody but the user can revoke a stolen server key: it needs a new key and new pairing. A separate review of Haven Lite found no serious defect; an external review has not taken place.
 
-**Architecture decisions still needed:** ADR 0016 to 0020; how a sleeping DART is woken without a host name; whether each DART gets its own address or a port on a shared one; what "100 KB" includes.
+**Architecture decisions still needed:** ADR 0016 to 0020; what happens to Haven when the last Slyy app is removed; how a sleeping DART is woken without a host name; whether each DART gets its own address or a port on a shared one; what "100 KB" includes.
 
 ## 13. What is not in this repository
 
-These exist only on the previous owner's computer. Each is preserved as a git bundle and as a patch, with checksums, and has to be handed over as files or be pushed.
+**On GitHub since the update.** The installer branches are pushed, so their bundles are not needed any more:
+
+```sh
+git clone -b feat/shared-installer https://github.com/mySlyy/slyy-haven
+git clone -b feat/bring-haven https://github.com/mySlyy/slyy-mailr
+git clone -b feat/bring-haven https://github.com/mySlyy/Writer
+```
+
+**In [handover/](handover).** The previous owner has no write access to the hub, so these two branches are here as files:
+
+| Files | Contents | Needs in the clone |
+| --- | --- | --- |
+| [adr-0020-installer.bundle](handover/adr-0020-installer.bundle), [.patch](handover/adr-0020-installer.patch) | hub `adr/shared-haven-installer`, `71b3cef`: ADR 0020 | `39b5770`, `main` of the hub |
+| [adr-0018-0019-trust.bundle](handover/adr-0018-0019-trust.bundle), [.patch](handover/adr-0018-0019-trust.patch) | hub `proposal/short-trust`, `bfd47eb`: ADR 0018 (also in hub #23) and 0019 | `39b5770`, `main` of the hub |
+
+To bring them into the hub, with both repositories next to each other:
+
+```sh
+git clone -b ci/small-haven https://github.com/mySlyy/slyy-haven
+git clone https://github.com/mySlyy/.github hub
+(cd slyy-haven/handover && shasum -a 256 -c SHA256SUMS)
+cd hub
+git fetch ../slyy-haven/handover/adr-0020-installer.bundle adr/shared-haven-installer:adr/shared-haven-installer
+git fetch ../slyy-haven/handover/adr-0018-0019-trust.bundle proposal/short-trust:proposal/short-trust
+```
+
+Or, if the hub's `main` has moved on, on a new branch: `git am ../slyy-haven/handover/adr-0020-installer.patch`. Both ways were tried in fresh clones and give the same files as the original branches. Both ADRs add a line at the same place in `docs/adr/README.md`; keep both lines.
+
+**Only on the previous owner's computer.** The commits of slyyd are not published, because they contain unrelated work:
 
 | File | Contents | Needs in the clone |
 | --- | --- | --- |
-| `haven-installer.bundle` | slyy-haven `feat/shared-installer`, 4 commits | `c1f4582`, on GitHub |
-| `mailr-bring-haven.bundle` | slyy-mailr `feat/bring-haven`, 2 commits | `e84505f`, on GitHub |
-| `writer-bring-haven.bundle` | Writer `feat/bring-haven`, 2 commits | `889e623`, on GitHub |
-| `adr-0018-0019-trust.bundle` | hub `proposal/short-trust`: ADR 0018 (also in hub #23) and 0019 | `39b5770`, on GitHub |
-| `adr-0020-installer.bundle` | hub `adr/shared-haven-installer`: ADR 0020 | `39b5770`, on GitHub |
 | `slyyd-typed-pairing-only.patch` | The typed code alone, on `aad0686` | the commits before it |
 | `slyyd-short-pairing-with-stack.bundle` | All 50 commits of slyyd. **Contains unrelated unpublished work**; give it only to the maintainer of slyyd | `51d7a80`, on GitHub |
 
-To use a bundle in a clone of its repository:
-
-```sh
-git bundle verify haven-installer.bundle
-git fetch haven-installer.bundle feat/shared-installer:feat/shared-installer
-```
+Work on the Mac does not need them ([section 10](#10-server-side-dependencies)).
 
 All results marked [Linux], among them those in sections 7 and 8, come from runs on that computer and have no public log. The tests of the daemon can be repeated from this branch. The run with a real slyyd needs the server commits.

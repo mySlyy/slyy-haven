@@ -1,0 +1,73 @@
+From 71b3cef43843895cb18d1b8f28843a54c0aff965 Mon Sep 17 00:00:00 2001
+From: Nagendhra Madishetti <219036912+Nagendhra-web@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 10:58:22 -0500
+Subject: [PATCH] ADR 0020 (proposed): every Slyy desktop app brings Haven
+ along
+
+All apps share one Haven, and the newest version stays. A service in the
+app's bundle installs it. It takes no input, because it runs outside the
+app's sandbox. Closes P15.
+---
+ docs/adr/0020_apps_bring_haven.md | 38 +++++++++++++++++++++++++++++++
+ docs/adr/README.md                |  1 +
+ 2 files changed, 39 insertions(+)
+ create mode 100644 docs/adr/0020_apps_bring_haven.md
+
+diff --git a/docs/adr/0020_apps_bring_haven.md b/docs/adr/0020_apps_bring_haven.md
+new file mode 100644
+index 0000000..2cf3a2e
+--- /dev/null
++++ b/docs/adr/0020_apps_bring_haven.md
+@@ -0,0 +1,38 @@
++# 0020 Every Slyy desktop app brings Haven along; all share one
++
++Status: proposed · Date: 2026-12-30 · Amends: 0017 (point 3: who installs and updates) · Closes: P15 · Source: slyy-haven `crates/haven-installer`, `docs/desktop_apps.md`
++
++## Context
++
++- Haven is needed by every Slyy desktop app, but each user has to find, download, install and update it on their own (0017).
++- P15 asks which app installs Haven first. The answer required now: every one, and none twice.
++- Mailr and Writer run in Apple's sandbox. A sandboxed app cannot install a program or a launch agent.
++
++## Decision
++
++1. Every Slyy desktop app for macOS contains a complete Haven and installs or updates the shared one when it starts, without asking.
++2. There is one Haven per Mac: `/Applications/Slyy Haven.app`, or `~/Applications` for a user who may not write there. The newest version wins. No app ever installs an older one over a newer one.
++3. The work is done by `SlyyHavenInstaller.xpc`, a service in the app's bundle, built, signed and released by slyy-haven. It runs outside the app's sandbox, only while it works, and **accepts no input**: it can install nothing but the Haven next to it.
++4. Before anything is put in place or used, the signature must be valid and Slyy's (Developer ID, Team ID, identifier).
++5. A new version that does not start gives way to the one before.
++6. Removing an app leaves Haven alone. Only Haven's own uninstall removes it.
++7. Windows, if it comes (0015), follows points 1, 2, 4, 5 and 6 with its own means.
++
++## Alternatives
++
++| Option | Why not |
++| --- | --- |
++| Installer package (`.pkg`) | A password, and every app becomes a package instead of a disk image |
++| A Haven inside every app, no shared one | Several daemons, several pairings and permissions, one socket |
++| The app downloads Haven | Needs the network at first start and a feed of its own; a server could decide what gets installed |
++| The app opens Haven's disk image | The user does the work, at every update again |
++| A privileged helper | Rights nobody needs here |
++
++## Consequences
++
++- Each app grows by about 270 KB in the download (slyy-haven 0.3.2; estimate until the first signed build).
++- Every Haven build for users needs a higher version than all before it. A bad release is taken back by publishing the old code under a higher version.
++- A Haven must work with older apps, because an app cannot choose the version: `haven.v1` stays compatible within its major version.
++- After uninstalling Haven, the next Slyy app that starts installs it again, unpaired.
++- Haven appears on Macs whose users never use AI. It does nothing until it is paired and an app is allowed.
++- A service without a sandbox inside a sandboxed app is a way out of the sandbox if it takes input. Point 3 is therefore a rule for every later change.
+diff --git a/docs/adr/README.md b/docs/adr/README.md
+index af0b0d6..070da52 100644
+--- a/docs/adr/README.md
++++ b/docs/adr/README.md
+@@ -19,5 +19,6 @@ Template: Status (proposed / accepted / superseded by NNNN) · Date · Closes (I
+ | 0011 | [v1 ships macOS only; Linux and Windows leave the contract and the code](0011_macos_only_v1.md) | accepted |
+ | 0012 | [The DART runs `slyyd` and upstream `pi`; the RACP server moves into `slyyd`](0012_dart_is_slyyd_and_upstream_pi.md) | accepted |
+ | 0013 | [Slyyd ships under 1000 kB: no async runtime, OS TLS, shared `haven-core`](0013_slyyd_size_budget.md) | accepted |
++| 0020 | [Every Slyy desktop app brings Haven along; all share one](0020_apps_bring_haven.md) | proposed (closes P15) |
+ 
+ Rendered overview of all hub documents: [Slyy System Map](https://claude.ai/artifact/96N3PSqeqa1f15ABsrxDiK) (claude.ai page built from `docs/architecture/slyy_system_map.html`; git stays canonical, ADR 0001).
+-- 
+2.52.0.windows.1
+

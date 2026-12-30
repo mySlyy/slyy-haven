@@ -1,0 +1,191 @@
+From 11deb1469d1da2e16692bb037dfc5459fdd99ac1 Mon Sep 17 00:00:00 2001
+From: Nagendhra Madishetti <219036912+Nagendhra-web@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 23:34:27 -0500
+Subject: [PATCH 1/2] ADR 0018 (proposed): a DART at an IP address is trusted
+ by its key
+
+Every user has their own DART with its own IP address. Public certificates
+do not fit addresses, so the key in the pairing code takes the place of the
+public authority. Everything else in 0005 stays.
+---
+ docs/adr/0018_dart_by_ip_address.md | 52 +++++++++++++++++++++++++++++
+ docs/adr/README.md                  |  1 +
+ 2 files changed, 53 insertions(+)
+ create mode 100644 docs/adr/0018_dart_by_ip_address.md
+
+diff --git a/docs/adr/0018_dart_by_ip_address.md b/docs/adr/0018_dart_by_ip_address.md
+new file mode 100644
+index 0000000..bdb5dfc
+--- /dev/null
++++ b/docs/adr/0018_dart_by_ip_address.md
+@@ -0,0 +1,52 @@
++# 0018 A DART at an IP address is trusted by its key
++
++Status: proposed · Date: 2026-12-28 · Amends: 0005 (P7: the trust rule for IP addresses) · Closes: none
++
++## Context
++
++- Every user has their own DART with its own IP address. 0005 (P7) asks for a WebPKI certificate for the DART's host name and for the SPKI pin from the pairing code.
++- A DART without a DNS name has no such certificate. Haven therefore refuses it today, although the pairing code already says which key the DART must have.
++- Public authorities issue certificates for IP addresses only for about 6 days, only for public addresses, and only if the DART can be reached from the internet on port 80 or 443.
++
++## Decision
++
++| Address in the pairing code | Who vouches for the server | Pin | Address, dates, purpose, algorithms |
++| --- | --- | --- | --- |
++| DNS name | Public authorities, as in 0005 | Checked on top, as in 0005 | Checked by the OS |
++| IP address, code with a pin | **The pin.** The certificate the server shows is the only anchor, for this one connection | **Must match before anything else** | Checked by the OS |
++| IP address, code without a pin | Public authorities, as in 0005 | None | Checked by the OS |
++
++1. Haven stops the TLS handshake at the server's certificate, compares its key with `spki` and `spki_next`, lets the OS run its complete server check with this certificate as the only anchor, finishes the handshake, and only then sends the token.
++2. Every failure ends the connection. There is no fallback, no "connect anyway", nothing is written to the Keychain's trust settings, and other apps are not affected.
++3. A different key gives `repair_needed`, as in 0005. A certificate that is expired, for another address or for another purpose counts as "cannot confirm that the server is genuine".
++4. Haven sends no server name (SNI) for an IP address (RFC 6066).
++5. The DART creates its key itself at first start, never in an image or snapshot that is copied. It signs its own certificate for the address that devices use: P-256, server use, at most 398 days, valid from the day before. A timer renews it with the **same key**.
++6. The pairing code (0016 and JSON), RACP and `haven.v1` do not change.
++
++## Alternatives
++
++| Option | Why not |
++| --- | --- |
++| Public certificate for the IP address | 6 days, public addresses only, needs inbound traffic. Works with 0005 already, so a DART may still use it |
++| One certificate authority for all DARTs | One key opens every customer's DART |
++| One certificate authority per DART | More to run, and the same trust: its key would be in the same code |
++| Trust on first use | Weaker than the code Haven already has |
++| Certificate in the user's Keychain | Password prompt, manual step, and it affects other apps |
++
++## MITM risk
++
++| Path | Risk | Why |
++| --- | --- | --- |
++| Haven ↔ DART at an IP address | Low | The key must match the pin before the token is sent, and the handshake proves that the server holds the key |
++| Pairing code in transit | Medium, as in 0005 | Whoever can replace the code can lead Haven to another server. With a name this needs a valid certificate for a name that looks right; with an address it does not. The code has to come through a trusted channel, and Haven shows the address before it connects |
++| Stolen DART key | High until replaced | No authority can revoke the certificate. New key and new pairing codes. Do not use `spki_next` if its private key was on the same machine |
++| Address given to another customer | Low | The other DART has another key |
++
++## Consequences
++
++- Haven: about 80 lines in the TLS layer. macOS CI must pass `scripts/ip_trust_check.py` before a release has it.
++- DART: a small script and timer. Slyyd does not change; it reads a renewed certificate without a restart.
++- Slyyd's edge router finds a DART by its name, which clients do not send for an IP address. A DART needs an address of its own, or a port of its own on a shared one. Open.
++- Address changes need a new pairing code, so addresses should be stable. IPv6 is not covered.
++- The rotation notice of 0005 is needed before keys change regularly.
++- Phones (HavenKit) need the same rule.
+diff --git a/docs/adr/README.md b/docs/adr/README.md
+index af0b0d6..e72a9d1 100644
+--- a/docs/adr/README.md
++++ b/docs/adr/README.md
+@@ -19,5 +19,6 @@ Template: Status (proposed / accepted / superseded by NNNN) · Date · Closes (I
+ | 0011 | [v1 ships macOS only; Linux and Windows leave the contract and the code](0011_macos_only_v1.md) | accepted |
+ | 0012 | [The DART runs `slyyd` and upstream `pi`; the RACP server moves into `slyyd`](0012_dart_is_slyyd_and_upstream_pi.md) | accepted |
+ | 0013 | [Slyyd ships under 1000 kB: no async runtime, OS TLS, shared `haven-core`](0013_slyyd_size_budget.md) | accepted |
++| 0018 | [A DART at an IP address is trusted by its key](0018_dart_by_ip_address.md) | proposed (amends 0005) |
+ 
+ Rendered overview of all hub documents: [Slyy System Map](https://claude.ai/artifact/96N3PSqeqa1f15ABsrxDiK) (claude.ai page built from `docs/architecture/slyy_system_map.html`; git stays canonical, ADR 0001).
+-- 
+2.52.0.windows.1
+
+
+From bfd47eb8889621ae6225abe0fa7a9364c87f0ecf Mon Sep 17 00:00:00 2001
+From: Nagendhra Madishetti <219036912+Nagendhra-web@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 09:27:03 -0500
+Subject: [PATCH 2/2] ADR 0019 (proposed): a typed code pairs Haven, and only
+ the key counts
+
+---
+ docs/adr/0019_pairing_by_typed_code.md | 71 ++++++++++++++++++++++++++
+ docs/adr/README.md                     |  1 +
+ 2 files changed, 72 insertions(+)
+ create mode 100644 docs/adr/0019_pairing_by_typed_code.md
+
+diff --git a/docs/adr/0019_pairing_by_typed_code.md b/docs/adr/0019_pairing_by_typed_code.md
+new file mode 100644
+index 0000000..7f05e6e
+--- /dev/null
++++ b/docs/adr/0019_pairing_by_typed_code.md
+@@ -0,0 +1,71 @@
++# 0019 A typed code pairs Haven with one DART, and only its key counts
++
++Status: proposed · Date: 2026-12-30 · Amends: 0005 (P7), 0016 (code format), 0018 (certificate checks) · Closes: none
++
++## Context
++
++- Every user has their own DART, reached at its IP address. Host names, public certificates and proxies are not part of that.
++- 0018 already trusts a DART at an IP address by its key. Haven still carries everything 0005 needs for host names, and the pairing code of 0016 is about 125 characters, too long to type.
++- Target: signed runtime and complete download below 100,000 bytes each (0.3.2: 248,272 and 245,714).
++
++## Decision
++
++1. **The transport stays TLS** (1.2 or later, the system's implementation, no cryptography of our own). It carries the same RACP as today.
++2. **Only the server's public key counts.** Haven stops the handshake at the server's certificate, takes the key from it and compares it. Only if it is the right one does Haven finish the handshake, which proves that the server holds the key, and only then does it send a token. Name, issuer, dates and purpose in the certificate are not looked at.
++3. **DARTs are reached by address only.** Haven resolves no names, uses no proxy and sends no server name.
++4. **The code can be read out and typed.** 36 characters in groups of four, 32 if the DART uses port 443. Crockford's base 32: capitals and small letters are the same, O is 0, I and L are 1.
++5. After pairing Haven keeps the full SHA-256 of the key (as today) and its own random 256-bit device token in the Keychain (as today). Both sides know each other from then on, and Haven reconnects by itself.
++
++### What is in the code
++
++| Bits | Content |
++| --- | --- |
++| 4 | Version |
++| 32 | IPv4 address |
++| 16 | Port, only if it is not 443 |
++| 56 | Random secret, valid once and for at most 10 minutes |
++| 60 | Tag: the first 60 bits of HMAC-SHA256(secret, `slyy pairing 1 <address> ` ‖ SHA-256 of the DART's public key) |
++| 12 or 8 | Check for typing errors, seen before anything is sent |
++
++The secret goes to the DART as the pairing token `ppt1.<hex>`, after the key has matched the tag. The code carries no time: the DART knows whether it is still valid.
++
++This is manual authentication as in ISO/IEC 9798-6: a person carries a short secret and a short tag of the public key over a channel an attacker cannot change.
++
++## Security
++
++| Attack | Protection | Compared with 0018 |
++| --- | --- | --- |
++| Another server at the address, or in between | Its key does not fit the tag. It gets one attempt per connection of Haven, with a chance of 1 in 2^60, and receives nothing it could test keys with | 60 bits instead of 256 **during pairing**, 256 bits afterwards |
++| Replay, reuse | The code works once; TLS protects against replay | Same |
++| Guessing a code | 56 bits, at most 10 minutes, 10 wrong attempts per minute and address, at most 32 open codes | 56 bits instead of 256 |
++| Someone sees or replaces the code | They can pair first, or lead Haven to their server. The code must come from the person who runs the DART | Same |
++| Stolen Mac or token | `slyyd devices --remove` ends the connection at once | Same |
++| Stolen DART key | New key, all devices pair again | Same: no authority revokes certificates here either |
++
++What is given up: a certificate that has expired or was made for another purpose is accepted if the key is right. The key is the DART's identity, it does not expire, and changing it means pairing again.
++
++## Alternatives
++
++| Option | Why not |
++| --- | --- |
++| Short number of 6 digits, as with Bluetooth | Needs a password-authenticated key exchange (SPAKE2+, CPace), or a comparison on two screens, and the DART has none. A code of 6 digits without it can be guessed by whoever is in between |
++| SPAKE2+ inside TLS | The best fit in theory. Haven supports macOS 13, slyyd's OpenSSL does not have it. Look at it again when both do |
++| TLS with a pre-shared key | A typed secret is too short for it (RFC 9257), so it needs a key exchange for passwords as well. No savings: the token does the same work today |
++| Noise, libsodium | A second cryptographic library on both sides: more bytes than the certificate checks it replaces |
++| TLS client certificates | More certificate code, not less |
++| Plain connection, or TLS that accepts any server | No protection against impersonation |
++
++## Consequences
++
++- **slyyd**: `slyyd pair --typed`, about 230 lines with documentation. Default codes, pairing tokens, device tokens, RACP and the database stay. The key must be P-256.
++- **Provisioning**: the DART makes its key once and signs its own certificate, valid for 100 years. No timer, no renewal, no authority. The port must be reachable for the user's devices.
++- **Haven**: a new daemon and a new window. `haven.v1`, socket, launch agent, files and Keychain item stay, so 0.3.2 can be installed again over it. Mailr does not change.
++- **Existing pairings** by address with a pin go on without a new code. Pairings by host name, or without a pin, must be made again; Haven says so.
++- **Not possible any more**: DARTs behind a shared host name, HTTPS proxies, addresses that change. IPv6 works for the connection, but not in the typed code.
++- Haven uses Apple's older TLS interface (SecureTransport), as 0.3.2 does. Apple has marked it as deprecated; it ends at TLS 1.2. A move to Network.framework is a separate step.
++- 0013 (sizes) gets new limits once a signed build has been measured.
++
++## Open
++
++- Are 56 bits for a secret that lives 10 minutes enough? 20 bits more are 4 more characters.
++- Does any user need a host name or a proxy?
+diff --git a/docs/adr/README.md b/docs/adr/README.md
+index e72a9d1..4d542f7 100644
+--- a/docs/adr/README.md
++++ b/docs/adr/README.md
+@@ -20,5 +20,6 @@ Template: Status (proposed / accepted / superseded by NNNN) · Date · Closes (I
+ | 0012 | [The DART runs `slyyd` and upstream `pi`; the RACP server moves into `slyyd`](0012_dart_is_slyyd_and_upstream_pi.md) | accepted |
+ | 0013 | [Slyyd ships under 1000 kB: no async runtime, OS TLS, shared `haven-core`](0013_slyyd_size_budget.md) | accepted |
+ | 0018 | [A DART at an IP address is trusted by its key](0018_dart_by_ip_address.md) | proposed (amends 0005) |
++| 0019 | [A typed code pairs Haven with one DART, and only its key counts](0019_pairing_by_typed_code.md) | proposed (amends 0005, 0016, 0018) |
+ 
+ Rendered overview of all hub documents: [Slyy System Map](https://claude.ai/artifact/96N3PSqeqa1f15ABsrxDiK) (claude.ai page built from `docs/architecture/slyy_system_map.html`; git stays canonical, ADR 0001).
+-- 
+2.52.0.windows.1
+
