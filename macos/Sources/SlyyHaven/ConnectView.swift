@@ -11,6 +11,8 @@ struct ConnectView: View {
     @State var pasted = ""
     @State var problem: PairingProblem?
     @State private var isConnecting = false
+    /// Moves on when the code runs out, so that the window says so by itself.
+    @State private var now = Date()
     @AccessibilityFocusState private var isOnProblem: Bool
 
     private var code: PairingCode? { PairingCode(pasted) }
@@ -22,7 +24,7 @@ struct ConnectView: View {
                 .accessibilityAddTraits(.isHeader)
             Text(code == nil
                 ? "Ask the person who runs your Slyy server for a pairing code. Copy the whole text and paste it here. A code works once and only for a few minutes."
-                : "Check that this is your server. Only connect to a server you know.")
+                : "Check that this is your server. If you are not sure, ask the person who gave you the code.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
@@ -36,12 +38,16 @@ struct ConnectView: View {
                 }
                 .accessibilityFocused($isOnProblem)
                 .padding(.top, 16)
-                if problem == .unreachable {
-                    LocalNetworkHint()
+                if shownProblem == .unreachable {
+                    UnreachableHint()
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
-                if problem?.hasDetails == true {
+                if shownProblem?.needsServerAdmin == true {
+                    // The step that helps; trying again is not a way around it.
+                    Button("Copy Details") { haven.copyDetails() }.primary()
+                        .padding(.top, 12)
+                } else if shownProblem?.hasDetails == true {
                     Button("Copy Details") { haven.copyDetails() }
                         .buttonStyle(.link)
                         .padding(.top, 8)
@@ -52,30 +58,41 @@ struct ConnectView: View {
                 if isConnecting {
                     ProgressView().controlSize(.small)
                     Text("Connecting…").foregroundStyle(.secondary)
-                } else if code != nil {
+                } else if code != nil, !needsNewCode {
                     Button("Use Another Code") { pasted = "" }
-                        .keyboardShortcut(needsNewCode ? .defaultAction : nil)
                 }
                 Spacer()
                 if let cancel {
                     Button("Cancel", action: cancel)
                         .keyboardShortcut(.cancelAction)
                 }
-                Button("Connect", action: connect)
-                    .keyboardShortcut(needsNewCode ? nil : .defaultAction)
-                    .disabled(code == nil || needsNewCode)
+                if needsNewCode {
+                    let another = Button("Use Another Code") { pasted = "" }
+                    if shownProblem?.needsServerAdmin == true { another } else { another.primary() }
+                } else if problem == .untrusted {
+                    Button("Try Again", action: connect)
+                } else {
+                    Button(problem == nil ? "Connect" : "Try Again", action: connect)
+                        .primary()
+                        .disabled(code == nil)
+                }
             }
             .controlSize(.large)
         }
         .disabled(isConnecting)
         .padding(28)
         .onChange(of: pasted) { _ in problem = nil }
+        .task(id: code?.expires) {
+            guard let expires = code?.expires, expires > Date() else { return }
+            try? await Task.sleep(for: .seconds(expires.timeIntervalSinceNow))
+            now = Date()
+        }
     }
 
     private var input: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             TextField("Pairing code", text: $pasted, axis: .vertical)
-                .lineLimit(1...4)
+                .lineLimit(3, reservesSpace: true)
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospaced())
                 .autocorrectionDisabled()
@@ -108,13 +125,17 @@ struct ConnectView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var isExpired: Bool { code.map { $0.expires <= Date() } ?? false }
+    private var isExpired: Bool { code.map { $0.expires <= max(now, Date()) } ?? false }
 
     private var needsNewCode: Bool { isExpired || problem?.needsNewCode == true }
 
+    /// A code that runs out does not hide what is wrong with the server.
+    private var shownProblem: PairingProblem? {
+        isExpired && problem?.needsServerAdmin != true ? .expired : problem
+    }
+
     private var problemText: LocalizedStringKey? {
-        if isExpired { return PairingProblem.expired.text(host: "") }
-        if let problem { return problem.text(host: code?.host ?? "") }
+        if let shownProblem { return shownProblem.text(host: code?.host ?? "") }
         guard code == nil, !pasted.isEmpty else { return nil }
         return (PairingCode.isForNewerHaven(pasted) ? PairingProblem.newerHaven : .notACode).text(host: "")
     }
@@ -145,6 +166,9 @@ private extension PairingProblem {
         }
     }
 
+    /// Only the person who runs the server can say what is wrong with it.
+    var needsServerAdmin: Bool { self == .untrusted || self == .wrongServer }
+
     /// The person who runs the server can learn something from the details.
     var hasDetails: Bool {
         switch self {
@@ -164,13 +188,13 @@ private extension PairingProblem {
         case .notACode:
             "This is not a complete pairing code. Copy the whole text you received and paste it again."
         case .newerHaven:
-            "This code needs a newer version of Haven. Update Haven and paste the code again."
+            "This code needs a newer version of Haven. Install the current version and paste the code again."
         case .unreachable:
             "Haven cannot reach \(host). Check your internet connection. If you use a VPN for work, turn it on."
         case .untrusted:
             "This Mac cannot confirm that \(host) is genuine, so Haven did not connect. Send the details to the person who runs the server."
         case .wrongServer:
-            "\(host) is not the server this code was made for, so Haven did not connect. Tell the person who runs the server."
+            "\(host) is not the server this code was made for, so Haven did not connect. Send the details to the person who runs the server."
         case .keychain:
             "Haven could not save its key in the Keychain. Log out of your Mac, log in again and ask for a new code."
         case .other:

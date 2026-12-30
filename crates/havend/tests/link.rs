@@ -705,6 +705,8 @@ fn pairing_refusals() {
     let expired = m.code().replace("2099-01-01", "2001-01-01");
     let (ok, out) = d.cli(&["pair", &expired]);
     assert!(!ok && out.contains("expired"), "{out}");
+    // An argument is in the shell history and in `ps`; it still works.
+    assert!(out.contains("haven pair -"), "{out}");
     let bad = m.code().replace(PAIRING, "ppt1.wrongwrongwrongwrong");
     let (ok, out) = d.cli(&["pair", &bad]);
     assert!(!ok && out.contains("refused"), "{out}");
@@ -747,6 +749,7 @@ fn pairing_from_stdin_and_status_as_json() {
     let (ok, out) = d.cli_with(&["pair", "-"], "not a code");
     assert!(!ok && out.contains("pairing code"), "{out}");
     let (ok, out) = d.cli_with(&["pair", "-"], &format!("{}\n", m.code()));
+    assert!(!out.contains("shell history"), "{out}");
     assert!(
         ok && !out.contains(PAIRING) && !out.contains(DEVICE),
         "{out}"

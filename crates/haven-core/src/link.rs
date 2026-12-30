@@ -438,6 +438,15 @@ mod tests {
         ] {
             assert_eq!(parse_time(&format!("2026-12-04T10:00:00{s}")), None, "{s}");
         }
+        // Found by the nightly fuzz runs.
+        for s in [
+            "5027-04-22t22:20:11+2:\u{20b}z",
+            "6666-02-18T03:31:21.12-8\u{3bc}03",
+            "1265-06-12T20:47:10.24+\u{2001}0\t",
+            "3964-08-16 07:07:00.107396607391+6\u{43e}0>",
+        ] {
+            assert_eq!(parse_time(s), None, "{s}");
+        }
     }
 
     #[test]

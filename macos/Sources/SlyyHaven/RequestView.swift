@@ -32,7 +32,7 @@ struct RequestView: View {
                 if request.app.access.agent {
                     fact("The assistant on the server can search and read content in this app to do your tasks.", symbol: "magnifyingglass")
                 }
-                fact("The server uses the AI service chosen by the person who runs it.", symbol: "server.rack")
+                fact("The server may pass it on to an AI service on the internet. The person who runs the server chooses which one.", symbol: "server.rack")
             }
             .multilineTextAlignment(.leading)
             .padding(.top, 20)
@@ -83,19 +83,26 @@ struct RequestView: View {
     }
 }
 
-/// The app's own icon, found through the identity Haven verified.
+/// The app's own icon, found through the identity Haven verified, or an empty
+/// place if the app is no longer on this Mac.
 struct AppIcon: View {
     let app: HavenStatus.App
     let size: CGFloat
 
     var body: some View {
-        Image(nsImage: icon)
-            .resizable()
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        Group {
+            if app.isMissing {
+                Image(systemName: "app.dashed")
+                    .font(.system(size: size * 0.85, weight: .light))
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(nsImage: icon).resizable()
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 
-    /// The generic app icon if the app is no longer on this Mac.
     private var icon: NSImage {
         let icon = app.location.map { NSWorkspace.shared.icon(forFile: $0.path) }
             ?? NSWorkspace.shared.icon(for: .applicationBundle)
@@ -109,6 +116,9 @@ extension HavenStatus.App {
     var location: URL? {
         bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
     }
+
+    /// A Slyy app that was allowed or refused and then deleted.
+    var isMissing: Bool { bundleID != nil && location == nil }
 
     /// The name in Finder; what the app calls itself only if it is not there.
     var displayName: String {

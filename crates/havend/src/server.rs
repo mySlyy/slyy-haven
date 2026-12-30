@@ -430,7 +430,7 @@ fn chat_stream(
 }
 
 fn not_paired(configured: bool) -> RpcError {
-    let msg = "Haven is not paired with Slyyd (haven pair <code>)";
+    let msg = "Haven is not paired with Slyyd (haven pair -)";
     link::configured(RpcError::new(code::SLYYD_UNAVAILABLE, msg), configured)
 }
 

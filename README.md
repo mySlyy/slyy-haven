@@ -55,7 +55,7 @@ not retriable). Bad params: `-32602`, message names the field.
 
 ## Phase 3: link to Slyyd (hub ADR 0005, spec 001)
 
-- **Pairing.** `haven pair '<code>'` (CLI → `link/pair`). The code is the gateway QR payload
+- **Pairing.** `haven pair -` reads the code from standard input (CLI → `link/pair`). The code is the gateway QR payload
   `{"slyy":1,"url","token":"ppt1.…","exp","spki","spki_next"}` (`exp` ISO 8601; pins are base64
   SHA-256 of the server's SubjectPublicKeyInfo, standard or URL-safe alphabet), or a bare `ppt1.`
   code plus the URL. The URL must be `wss://<host>/v1/racp/ws` (plain `ws://` only to loopback, for
@@ -135,7 +135,7 @@ HAVEN_SOCKET=/tmp/h.sock target/release/havend &
 HAVEN_SOCKET=/tmp/h.sock target/release/havend status
 HAVEN_SOCKET=/tmp/h.sock target/release/havend grants list         # pending consent requests
 HAVEN_SOCKET=/tmp/h.sock target/release/havend grants approve r1
-HAVEN_SOCKET=/tmp/h.sock target/release/havend pair '{"slyy":1,"url":"wss://…/v1/racp/ws","token":"ppt1.…","exp":"…"}'
+HAVEN_SOCKET=/tmp/h.sock target/release/havend pair -            # then paste the code; Ctrl-D ends the input
 HAVEN_SOCKET=/tmp/h.sock target/release/havend doctor
 HAVEN_SOCKET=/tmp/h.sock target/release/havend config slyyd vm.example.com:7443   # dev override
 ```
@@ -178,6 +178,8 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 - `packaging/macos/Info.plist`, `scripts/bundle-macos.sh`, `scripts/dmg-macos.sh`, `scripts/notarize.sh`: app bundle, disk image, notarization
 - `scripts/size-check.sh` — byte budget gate
 - `scripts/lifecycle_check.sh`: upgrade, crash, login, repair, rollback and uninstall on a GitHub-hosted runner
+- `scripts/window_check.sh`, `scripts/window.swift`: setup, pairing, permissions and trouble in the real window, used the way VoiceOver uses it
+- `scripts/journey_check.py`: from the disk image to an answer in Mailr, with `scripts/tls_server.py` (a TLS server with certificates of every kind), `scripts/stand_in_slyyd.py` (a stand-in for Slyyd) and `scripts/mailr_client/` (Mailr's own client code)
 - `scripts/check_strings.py`: every text of the app has a German translation
 - `scripts/make_icon.py`: draws the app icon
 - `scripts/footprint_check.py` — memory gate (idle) + round trip with the CLI, on the shipped binary

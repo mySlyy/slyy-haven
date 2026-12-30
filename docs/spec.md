@@ -97,7 +97,7 @@ notifications are in the README. A client asks for `haven.v1` or `haven.v1.N`; a
 verified app key → `haven grants approve <id>` → `grants/decided` to Shot.
 
 **Pairing:** the owner's desktop (or org policy) shows a QR `{"slyy":1,"url","token","exp","spki","spki_next"}`
-→ `haven pair <code>` → Haven connects to the DART, checks the pin, calls `connection/pair` with the `ppt1.`
+→ `haven pair -` → Haven connects to the DART, checks the pin, calls `connection/pair` with the `ppt1.`
 token → stores the `pdt1.` token in the OS keystore and the URL + pins in `config.json`.
 
 **One-shot model call (Mailr summarises):** `chat/stream {class: fast, messages}` → grant check →

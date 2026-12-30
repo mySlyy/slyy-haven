@@ -38,8 +38,8 @@ const USAGE: &str = "usage: haven status [--json] | version | socket | doctor
        haven grants approve|deny <request_id>
        haven grants revoke <app>
        haven config slyyd <host:port>|none
-       haven pair '<pairing code>' [wss://<host>/v1/racp/ws]
        haven pair -                             (code from standard input)
+       haven pair '<pairing code>' [wss://<host>/v1/racp/ws]
        haven unpair
        havend [serve]";
 
@@ -87,11 +87,14 @@ fn main() -> ExitCode {
         (_, ["pair", "-"]) => {
             read_code().and_then(|c| admin("link/pair", Value::obj([("code", Value::str(c))])))
         }
-        (_, ["pair", code]) => admin("link/pair", Value::obj([("code", Value::str(*code))])),
-        (_, ["pair", code, url]) => admin(
-            "link/pair",
-            Value::obj([("code", Value::str(*code)), ("url", Value::str(*url))]),
-        ),
+        (_, ["pair", code, url @ ..]) if url.len() < 2 => {
+            eprintln!(
+                "haven: a code given like this stays in the shell history; use: haven pair -"
+            );
+            let mut p = vec![("code".to_string(), Value::str(*code))];
+            p.extend(url.first().map(|u| ("url".to_string(), Value::str(*u))));
+            admin("link/pair", Value::Obj(p))
+        }
         (_, ["unpair"]) => admin("link/unpair", Value::Obj(Vec::new())),
         _ => {
             eprintln!("{USAGE}");
@@ -270,7 +273,7 @@ fn doctor() -> Result<(), String> {
     };
     println!("device token: {token} ({})", keystore::backend());
     match &st.paired {
-        None => println!("pairing: unpaired (haven pair '<code>')"),
+        None => println!("pairing: unpaired (haven pair -)"),
         Some(p) => println!(
             "pairing: {} device {} spki {}",
             p.url,

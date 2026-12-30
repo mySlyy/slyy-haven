@@ -98,12 +98,19 @@ private func write(_ view: some View, _ name: String, to folder: URL) throws {
         window.orderFrontRegardless()
         // Forms lay themselves out in a later turn of the run loop.
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
-        guard let frame = window.contentView?.superview,
-              let bitmap = frame.bitmapImageRepForCachingDisplay(in: frame.bounds)
-        else { fatalError("no window") }
-        frame.cacheDisplay(in: frame.bounds, to: bitmap)
-        try bitmap.representation(using: .png, properties: [:])?
-            .write(to: folder.appendingPathComponent("\(name)\(suffix).png"))
+        guard let frame = window.contentView?.superview else { fatalError("no window") }
+        // As on a plain display and as on a Retina display.
+        for (scale, mark) in [(1, ""), (2, "@2x")] {
+            guard let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(frame.bounds.width) * scale, pixelsHigh: Int(frame.bounds.height) * scale,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            else { fatalError("no picture") }
+            bitmap.size = frame.bounds.size
+            frame.cacheDisplay(in: frame.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?
+                .write(to: folder.appendingPathComponent("\(name)\(suffix)\(mark).png"))
+        }
         window.close()
     }
 }

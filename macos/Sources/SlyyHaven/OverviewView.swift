@@ -11,23 +11,22 @@ struct OverviewView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent {
+                Row {
+                    Image(systemName: isConnected ? "checkmark.circle.fill" : isStruggling ? "exclamationmark.triangle.fill" : "arrow.triangle.2.circlepath")
+                        .font(.title2)
+                        .foregroundStyle(isConnected ? Color.green : isStruggling ? Color.orange : Color.secondary)
+                        .accessibilityHidden(true)
+                } title: {
+                    Text(isConnected ? "Connected" : isStruggling ? "Not connected" : "Connecting…")
+                } subtitle: {
+                    Text(verbatim: status.host ?? "").textSelection(.enabled)
+                } action: {
                     Button("Change…", action: changeServer)
-                } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(isConnected ? "Connected" : "Connecting…")
-                            Text(verbatim: status.host ?? "").subtitle().textSelection(.enabled)
-                        }
-                    } icon: {
-                        Image(systemName: isConnected ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
-                            .foregroundStyle(isConnected ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                    }
                 }
-                if haven.model.isStruggling {
+                if isStruggling {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Haven keeps trying. Check your internet connection. If you use a VPN for work, turn it on.")
-                        LocalNetworkHint()
+                        UnreachableHint()
                     }
                     .foregroundStyle(.secondary)
                 }
@@ -36,21 +35,18 @@ struct OverviewView: View {
             }
             Section {
                 ForEach(status.apps) { app in
-                    LabeledContent {
-                        Button(app.access.isEmpty ? "Let It Ask Again" : "Remove") {
+                    Row {
+                        AppIcon(app: app, size: 28)
+                    } title: {
+                        Text(verbatim: app.displayName)
+                    } subtitle: {
+                        Text(app.access.isEmpty ? "Not allowed" : app.isMissing ? "Allowed, but not installed" : "Allowed")
+                    } action: {
+                        Button(app.access.isEmpty ? "Let It Ask Again" : "Remove Permission") {
                             haven.perform { try await $0.forget(app) }
                         }
                         .accessibilityLabel(app.access.isEmpty
-                            ? Text("Let \(app.displayName) ask again") : Text("Remove \(app.displayName)"))
-                    } label: {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: app.displayName)
-                                Text(app.access.isEmpty ? "Not allowed" : "Allowed").subtitle()
-                            }
-                        } icon: {
-                            AppIcon(app: app, size: 28)
-                        }
+                            ? Text("Let \(app.displayName) ask again") : Text("Remove permission for \(app.displayName)"))
                     }
                 }
                 if status.apps.isEmpty {
@@ -60,18 +56,40 @@ struct OverviewView: View {
             } header: {
                 Text("Apps")
             } footer: {
-                Text("You can close this window. Haven keeps working in the background.")
+                Text("Haven keeps working when you close this window. To disconnect or uninstall it, use the Slyy Haven menu at the top of the screen.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // In line with the titles and the content of the sections.
+                    .padding(.horizontal, 10)
             }
         }
         .formStyle(.grouped)
     }
 
     private var isConnected: Bool { status.link == .connected }
+    private var isStruggling: Bool { haven.model.isStruggling }
 }
 
-private extension View {
-    func subtitle() -> some View { font(.callout).foregroundStyle(.secondary) }
+/// A line of the overview: icon, two lines of text and what can be done.
+private struct Row<Icon: View, Title: View, Subtitle: View, Action: View>: View {
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let title: Title
+    @ViewBuilder let subtitle: Subtitle
+    @ViewBuilder let action: Action
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon.frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                title
+                subtitle.font(.callout).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 12)
+            action
+        }
+    }
 }
