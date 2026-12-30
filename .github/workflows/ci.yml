@@ -19,6 +19,8 @@ env:
   HAVEND_LIMIT: "250000"
   # Slyy Haven.app as installed, with havend in it.
   APP_LIMIT: "665600"
+  # What Haven adds to another Slyy app: the installer with Haven packed in it.
+  INSTALLER_LIMIT: "390000"
   # Room for the certificates and the timestamp in a signature; codesign reserves
   # twice as much and refuses to sign when this is not enough.
   SIGNATURE_SIZE: "9216"
@@ -231,6 +233,31 @@ jobs:
           spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
           (cd dist && shasum -a 256 "$(basename "$dmg")" | tee "$(basename "$dmg").sha256")
 
+      # What other Slyy apps put into their bundle, so that they bring Haven along
+      # (docs/desktop_apps.md). Its ticket comes with the app it goes into.
+      - name: Installer for the other Slyy apps
+        if: ${{ env.HAS_SIGNING == 'true' }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/haven.keychain-db"
+          service="dist/SlyyHavenInstaller.xpc"
+          scripts/installer-macos.sh "$(dirname "$BIN")/SlyyHavenInstaller" "$APP" dist
+          # The app group, as for havend: it makes the folder of the socket.
+          codesign --force --options runtime --timestamp --signature-size "$SIGNATURE_SIZE" \
+            --pagesize "$SIGNATURE_PAGE" --sign "Developer ID Application" --keychain "$keychain" \
+            --entitlements "$RUNNER_TEMP/havend.entitlements" "$service"
+          codesign --verify --strict --verbose=2 "$service"
+          info="$(codesign -dv --verbose=2 "$service" 2>&1)"; echo "$info"
+          grep -qx "Identifier=ai.slyy.haven.installer" <<< "$info"
+          grep -qx "TeamIdentifier=$HAVEN_TEAM_ID" <<< "$info"
+          grep -q "flags=.*(runtime)" <<< "$info"
+          scripts/size-check.sh "$service" "$INSTALLER_LIMIT"
+          version="$(plutil -extract CFBundleShortVersionString raw "$service/Contents/Info.plist")"
+          ditto -c -k --keepParent "$service" "dist/slyy-haven-installer-$version.zip"
+          (cd dist && shasum -a 256 "slyy-haven-installer-$version.zip" | tee "slyy-haven-installer-$version.zip.sha256")
+          # For the installer check: two sandboxed apps that carry it, and an older Haven.
+          scripts/installer_check.py prepare "$service" "$APP" "$RUNNER_TEMP/installer" "$HAVEN_TEAM_ID" "$keychain"
+
       # Round trip (serve + its own CLI as Haven) and the idle memory gate, on the
       # binary as shipped. With a Team ID only a signed build admits its CLI.
       - name: Release check (round trip + memory)
@@ -314,6 +341,15 @@ jobs:
           osascript -e 'tell application "Finder" to close windows' || true
           scripts/lifecycle_check.sh "$volume/Slyy Haven.app" "$RUNNER_TEMP/old/havend"
 
+      # Haven as it comes with another app: two real sandboxed apps, the real signature
+      # check, launchd and folders. Starts and ends without a Haven on this Mac.
+      - name: Installer check
+        if: ${{ !cancelled() && env.HAS_SIGNING == 'true' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 10
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: scripts/installer_check.py run "$RUNNER_TEMP/installer" "$HAVEN_TEAM_ID" "$RUNNER_TEMP/old/havend"
+
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -336,6 +372,8 @@ jobs:
           path: |
             dist/*.dmg
             dist/*.dmg.sha256
+            dist/*.zip
+            dist/*.zip.sha256
 
       # The same app, set up and connected with its own window: mouse, keyboard and
       # clipboard as a user has them. Last, so that the artifacts above exist anyway.
