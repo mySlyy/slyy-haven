@@ -6,6 +6,9 @@ use crate::prelude::*;
 
 /// Nesting beyond this is refused; the parser is recursive.
 const MAX_DEPTH: u32 = 64;
+/// Values in one message. The largest there are, long lists from an app, have a
+/// few ten thousand.
+const MAX_VALUES: u32 = 200_000;
 
 #[cfg_attr(debug_assertions, derive(Debug, PartialEq))]
 pub enum V {
@@ -185,6 +188,7 @@ struct Parser<'a> {
     src: &'a str,
     i: usize,
     depth: u32,
+    values: u32,
 }
 
 /// One value and nothing after it.
@@ -193,6 +197,7 @@ pub fn parse(src: &str) -> Option<V> {
         src,
         i: 0,
         depth: 0,
+        values: 0,
     };
     let v = p.value()?;
     p.space();
@@ -229,6 +234,10 @@ impl Parser<'_> {
     }
 
     fn value(&mut self) -> Option<V> {
+        self.values += 1;
+        if self.values > MAX_VALUES {
+            return None;
+        }
         self.space();
         match self.peek() {
             b'"' => self.string().map(V::Str),
@@ -386,5 +395,28 @@ impl Parser<'_> {
                 _ => return None,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two bytes in a message become more than ten in memory.
+    #[test]
+    fn a_message_has_at_most_so_many_values() {
+        let zeros = |n: usize| {
+            let mut t = "[0".own();
+            (1..n).for_each(|_| t.push_str(",0"));
+            t.push(']');
+            t
+        };
+        assert!(parse(&zeros(MAX_VALUES as usize - 1)).is_some());
+        assert!(parse(&zeros(MAX_VALUES as usize)).is_none());
+        // Also spread over many small arrays.
+        let mut spread = "[[]".own();
+        (0..MAX_VALUES).for_each(|_| spread.push_str(",[]"));
+        spread.push(']');
+        assert!(parse(&spread).is_none());
     }
 }
