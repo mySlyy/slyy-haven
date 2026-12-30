@@ -309,7 +309,7 @@ typedef NS_ENUM(int, Screen) { Starting, Misplaced, Failed, TurnedOff, Running }
 }
 
 - (void)openApplications:(id)sender {
-    [NSWorkspace.sharedWorkspace openFile:@"/Applications"];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/Applications"]];
 }
 
 - (void)openLoginItems:(id)sender {
