@@ -18,6 +18,7 @@
 "This Mac is no longer connected" = "Dieser Mac ist nicht mehr verbunden";
 "Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code." = "Ihr Slyy-Server hat diesen Mac entfernt. Um ihn wieder zu verbinden, bitten Sie die Person, die den Server betreut, um einen neuen Kopplungscode.";
 "Connect this Mac again" = "Diesen Mac neu verbinden";
+"This version of Haven needs the address of your Slyy server, and this Mac was connected by the name %@. Ask the person who runs the server for a new pairing code." = "Diese Version von Haven braucht die Adresse Ihres Slyy-Servers, und dieser Mac wurde über den Namen %@ verbunden. Bitten Sie die Person, die den Server betreut, um einen neuen Kopplungscode.";
 "Haven cannot confirm that %@ is the server you connected to, so it has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code." = "Haven kann nicht bestätigen, dass %@ der Server ist, mit dem Sie sich verbunden haben, und hat die Verbindung beendet. Fragen Sie die Person, die den Server betreut, ob das so sein soll, und bitten Sie um einen neuen Kopplungscode.";
 "Connect to your Slyy server" = "Mit Ihrem Slyy-Server verbinden";
 "Ask the person who runs your Slyy server for a pairing code. It works once and only for a few minutes." = "Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen Kopplungscode. Er gilt nur einmal und nur wenige Minuten.";

@@ -264,6 +264,14 @@ def part1():
     check('a stopped daemon is started again', any(l.startswith('bootstrap') for l in launchctl()[n:]))
     shows('Connected', address)
 
+    # ---- paired by name, with an earlier Haven
+    close_app()
+    subprocess.run(['/tmp/launchctl', 'bootout', 'x'])
+    config = open(STATE + '/config.json').read()
+    open(STATE + '/config.json', 'w').write(config.replace(address, 'dart.example.com'))
+    open_app()
+    shows('Connect this Mac again', 'by the name dart.example.com', seconds=20)
+
     # ---- uninstalled while the daemon does not answer
     open('/tmp/broken', 'w').close()
     subprocess.run(['/tmp/launchctl', 'bootout', 'x'])

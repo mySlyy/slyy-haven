@@ -242,7 +242,10 @@ impl Tls {
             if trust.0.is_null() {
                 return None;
             }
-            let cert = SecTrustGetCertificateAtIndex(trust.0, 0); // not owned
+            // Not owned. Index 0 is what the server sent, without an evaluation;
+            // SecTrustCopyCertificateChain would evaluate first and could wait
+            // for the network.
+            let cert = SecTrustGetCertificateAtIndex(trust.0, 0);
             if cert.is_null() {
                 return None;
             }

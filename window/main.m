@@ -427,7 +427,9 @@ typedef NS_ENUM(int, Screen) { Starting, Misplaced, Failed, TurnedOff, Running }
         [self body:L(@"Your Slyy server has removed this Mac. To connect it again, ask the person who runs the server for a new pairing code.")];
     } else if ([state isEqual:@"repair_needed"]) {
         [self title:L(@"Connect this Mac again")];
-        [self body:[NSString stringWithFormat:L(@"Haven cannot confirm that %@ is the server you connected to, so it has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code."), host]];
+        // Paired by name, with an earlier version? An IPv6 address has letters too.
+        BOOL named = [host rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].length && ![host rangeOfString:@":"].length;
+        [self body:[NSString stringWithFormat:named ? L(@"This version of Haven needs the address of your Slyy server, and this Mac was connected by the name %@. Ask the person who runs the server for a new pairing code.") : L(@"Haven cannot confirm that %@ is the server you connected to, so it has stopped the connection. Ask the person who runs the server whether this is expected, and for a new pairing code."), host]];
     } else {
         [self title:L(@"Connect to your Slyy server")];
         [self body:L(@"Ask the person who runs your Slyy server for a pairing code. It works once and only for a few minutes.")];
@@ -497,7 +499,7 @@ typedef NS_ENUM(int, Screen) { Starting, Misplaced, Failed, TurnedOff, Running }
     [shown release];
     shown = [next retain];
 
-    [page.subviews.copy makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    [[[page.subviews copy] autorelease] makeObjectsPerformSelector:@selector(removeFromSuperview)];
     y = 24;
     NSArray *pending = grants[@"pending"];
     if (now == Starting) {
