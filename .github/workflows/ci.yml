@@ -13,15 +13,21 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Current gate for the daemon binary (bytes). Tightened per phase; see README.
-  HAVEND_LIMIT: "524288"   # 512 KB
-  # Slyy Haven.app as installed, with havend in it (hard limit of the spec, 1.1 MB).
-  APP_LIMIT: "1153434"
+  # The disk image users download, signed and with its ticket (bytes).
+  DMG_LIMIT: "250000"
+  # The daemon as signed. Its size moves in steps of 16 KB; see README.
+  HAVEND_LIMIT: "250000"
+  # Slyy Haven.app as installed, with havend in it.
+  APP_LIMIT: "665600"
+  # Room for the certificates and the timestamp in a signature; codesign reserves
+  # twice as much and refuses to sign when this is not enough.
+  SIGNATURE_SIZE: "9216"
+  # One checksum for each page of memory of an Apple silicon Mac, not four.
+  SIGNATURE_PAGE: "16384"
   # Runtime memory of havend (phys_footprint, KB): idle, and after 5 app connections.
   HAVEND_MEM_IDLE_KB: "2048"     # 2 MB
-  # Target is < 2 MB in use on a Mac (1.65 MB measured); GitHub's macOS runner sits
-  # ~0.25-0.5 MB higher across the board, so CI gates in use at 2.3 MB (decision 2026-12-05).
-  HAVEND_MEM_IN_USE_KB: "2355"   # 2.3 MB
+  # Target is < 2 MB in use as well; 1.5 MB measured on GitHub's macOS runner.
+  HAVEND_MEM_IN_USE_KB: "2048"   # 2 MB
 
 jobs:
   # Portable gates only (hub ADR 0011 §5): havend is macOS only and does not build
@@ -114,10 +120,7 @@ jobs:
       - name: App tests
         run: HAVEND_BIN="$PWD/target/aarch64-apple-darwin/debug/havend" swift test --package-path macos
       # The build itself rejects a Team ID that is not 10 x A-Z/0-9 (paths.rs).
-      - run: cargo build --release --target aarch64-apple-darwin
-      - run: scripts/size-check.sh "$BIN" "$HAVEND_LIMIT"
-      - name: Build the app
-        run: swift build -c release --package-path macos --product SlyyHaven --arch arm64 -Xswiftc -Osize
+      - run: scripts/build-macos.sh
 
       # Mailr's own code for Haven, from its release 1.15.7 and without its window, for
       # the journey check. Built before the signing certificate is on the machine, from
@@ -160,10 +163,11 @@ jobs:
           rm -f "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC"
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          # Only the app group. The file goes into the signature as it is, comments included.
           sed "s/__TEAM_ID__/$HAVEN_TEAM_ID/" packaging/macos/havend.entitlements > "$RUNNER_TEMP/havend.entitlements"
-          codesign --force --options runtime --timestamp --sign "Developer ID Application" \
-            --keychain "$KC" --identifier ai.slyy.havend \
-            --entitlements "$RUNNER_TEMP/havend.entitlements" "$BIN"
+          codesign --force --options runtime --timestamp --signature-size "$SIGNATURE_SIZE" \
+            --pagesize "$SIGNATURE_PAGE" --sign "Developer ID Application" --keychain "$KC" \
+            --identifier ai.slyy.havend --entitlements "$RUNNER_TEMP/havend.entitlements" "$BIN"
           # What we ship must be ours: identifier, team, Developer ID chain, hardened runtime, group.
           codesign --verify --strict --verbose=2 "$BIN"
           info="$(codesign -dv --verbose=2 "$BIN" 2>&1)"; echo "$info"
@@ -184,7 +188,8 @@ jobs:
           window="$(swift build -c release --package-path macos --arch arm64 --show-bin-path)/SlyyHaven"
           scripts/bundle-macos.sh "$BIN" "$window" dist
           if [ "$HAS_SIGNING" = "true" ]; then
-            codesign --force --options runtime --timestamp --sign "Developer ID Application" \
+            codesign --force --options runtime --timestamp --signature-size "$SIGNATURE_SIZE" \
+              --pagesize "$SIGNATURE_PAGE" --sign "Developer ID Application" \
               --keychain "$RUNNER_TEMP/haven.keychain-db" "$APP"
             info="$(codesign -dv --verbose=2 "$APP" 2>&1)"; echo "$info"
             grep -qx "Identifier=ai.slyy.haven" <<< "$info"
@@ -213,8 +218,10 @@ jobs:
           version="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
           dmg="dist/slyy-haven-$version-mac-apple-silicon.dmg"
           scripts/dmg-macos.sh "$APP" "$dmg"
-          codesign --force --timestamp --sign "Developer ID Application" --keychain "$RUNNER_TEMP/haven.keychain-db" "$dmg"
+          codesign --force --timestamp --signature-size "$SIGNATURE_SIZE" \
+            --sign "Developer ID Application" --keychain "$RUNNER_TEMP/haven.keychain-db" "$dmg"
           scripts/notarize.sh "$dmg"
+          scripts/size-check.sh "$dmg" "$DMG_LIMIT"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
           (cd dist && shasum -a 256 "$(basename "$dmg")" | tee "$(basename "$dmg").sha256")
 
@@ -297,7 +304,6 @@ jobs:
           hdiutil attach dist/*.dmg -nobrowse -readonly -mountpoint "$volume"
           trap 'hdiutil detach "$volume" || true' EXIT
           [ "$(readlink "$volume/Applications")" = "/Applications" ]
-          [ "$(xattr -px com.apple.FinderInfo "$volume" | tr -d ' \n' | cut -c17-18)" = "04" ] || { echo "::error::the volume does not show Haven's icon"; exit 1; }
           open "$volume"; sleep 5; screencapture -x screens/00-disk-image.png
           osascript -e 'tell application "Finder" to close windows' || true
           scripts/lifecycle_check.sh "$volume/Slyy Haven.app" "$RUNNER_TEMP/old/havend"

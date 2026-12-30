@@ -1,20 +1,19 @@
-# Slyy Haven — build plan (< 1 MB)
+# Slyy Haven: build plan (download < 250 KB)
 
 As of 2026-12-04. Moved from the claude.ai spec page (tab "Build plan"), which is no longer maintained.
 
-Haven stays under 1 MB installed per architecture by using what the OS already ships (TLS, keystore,
+Haven's download stays under 250 KB by using what the OS already ships (TLS, keystore,
 native UI), a thread-based core with no async runtime, and by staying a conduit: Slyyd in the DART does
 the model calls, agent runs and data fetching.
 
 ## Target
 
-- The cap is the installed size on each client, per architecture: `Slyy Haven.app` with `havend` in it on macOS (no tray since 2026-12-05). macOS only (hub ADR 0011). Soft cap
-  1 MB; CI fails above 1.1 MB. Download size is not gated.
+- The cap is on the download and on `havend`: below 250,000 bytes each since 2026-12-29 (before: 1 MB installed). The app on disk has a gate of its own ([README](../README.md#size)). macOS only (hub ADR 0011).
 - Per-architecture builds, no universal binary. Apple silicon first.
-- Stable Rust only (no build-std, no nightly in shipped builds).
+- A pinned stable compiler. Since 2026-12-29 it compiles the standard library along (`-Zbuild-std`), which Cargo allows only with `RUSTC_BOOTSTRAP=1`.
 - Runtime: idle ≤ 4 MB RSS, ≤ 1 MB per active stream, cold start ≤ 50 ms.
 
-## Size budget (plan)
+## Size budget (plan of 2026-12-04, before the standard library was compiled along)
 
 | Component | KB | How |
 | --- | --- | --- |
@@ -31,7 +30,7 @@ the model calls, agent runs and data fetching.
 | Strings EN/DE, icon, plists | 40 | |
 | **Installed** | **~840** | |
 
-Measured: `havend` 458,144 B on macOS arm64, unsigned, on 2026-12-05 (466 KB signed). Earlier Linux x86-64 build: 471,616 B on 2026-12-04, 281 KB of it the stable-Rust floor.
+Measured: `havend` 248,272 B on macOS arm64, signed, on 2026-12-29; 458,144 B unsigned on 2026-12-05. Earlier Linux x86-64 build: 471,616 B on 2026-12-04, 281 KB of it the stable-Rust floor.
 
 ## Design choices that buy the size
 
@@ -61,7 +60,7 @@ Hand-written parsers sit on trust boundaries, so each has a fuzz target from day
 
 ## Size guardrails in CI
 
-- `scripts/size-check.sh` fails the build over the `HAVEND_LIMIT` gate (512 KB today), on the macOS job, the only one that builds `havend`.
+- `scripts/size-check.sh` fails the build over `HAVEND_LIMIT`, `APP_LIMIT` or `DMG_LIMIT`, on the macOS job, the only one that builds them.
 - cargo-deny bans tokio, hyper, reqwest, rustls, ring, openssl, tungstenite, native-tls, security-framework,
   serde_json, rusqlite, zbus, regex, chrono, encoding_rs, …
 - Fuzz targets json, rpc, http, grants, ws (haven-core, on ubuntu): 30 s each on push / PR, 10 min nightly (pinned nightly).

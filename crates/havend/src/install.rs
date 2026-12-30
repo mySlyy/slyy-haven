@@ -60,6 +60,8 @@ fn xml_escape(s: &str) -> String {
 /// owns the socket (`Sockets`, mode 0600 = 384); see server::listener.
 /// macOS shows the agent under the app's name in Login Items and asks for
 /// local network access in the app's name (AssociatedBundleIdentifiers).
+/// Without malloc's zone for tiny blocks (MallocNanoZone) an idle havend takes
+/// about 240 KB less memory; it allocates too little to gain from that zone.
 pub fn plist(bin: &Path, log: &Path, sock: &Path) -> String {
     let bin = xml_escape(&bin.to_string_lossy());
     let log = xml_escape(&log.to_string_lossy());
@@ -99,6 +101,11 @@ pub fn plist(bin: &Path, log: &Path, sock: &Path) -> String {
 	</dict>
 	<key>StandardErrorPath</key>
 	<string>{log}</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>MallocNanoZone</key>
+		<string>0</string>
+	</dict>
 </dict>
 </plist>
 "#
@@ -252,6 +259,7 @@ mod tests {
             "<string>/Users/a&amp;b/Library/Group Containers/T.ai.slyy/haven.sock</string>"
         ));
         assert!(p.contains("<integer>384</integer>"));
+        assert!(p.contains("<key>MallocNanoZone</key>\n\t\t<string>0</string>"));
         assert!(p.contains("<string>ai.slyy.havend</string>"));
         assert!(!p.contains("a&b"));
         assert!(p.contains("<key>AssociatedBundleIdentifiers</key>\n\t<string>ai.slyy.haven<"));

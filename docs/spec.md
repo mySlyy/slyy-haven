@@ -22,7 +22,7 @@ Goals
   kept in the OS keystore (hub ADR 0005, P2).
 - Apps ask for a model class (fast, smart, vision, embed); Slyyd maps it to a model.
 - Optional for each app: Mailr and Shot work without AI when Haven is not installed.
-- ≤ 1 MB installed per architecture (soft cap; CI fails above 1.1 MB).
+- The download is smaller than 250,000 bytes, and so is `havend` (CI fails above).
 
 Non-goals
 
@@ -134,9 +134,10 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 | Measure | Target |
 | --- | --- |
-| Installed per architecture | ≤ 1 MB soft cap; on macOS the install is `Slyy Haven.app` with `havend` (~0.5 MB) in it; CI fails above 1.1 MB |
-| `havend` binary | CI gate 512 KB, hard maximum 550 KB (458,144 B macOS arm64 unsigned on 2026-12-05) |
-| Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates 2 MB idle, 2.3 MB in use for the heavier runner; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
+| Download | < 250,000 bytes (245,674 on 2026-12-29) |
+| Installed | `Slyy Haven.app` with `havend` in it: 628,915 bytes on 2026-12-29; CI fails above 665,600. 250,000 is not reached with a window ([README](../README.md#size)) |
+| `havend` binary | < 250,000 bytes signed (248,272 on 2026-12-29) |
+| Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates both; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
 | Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
 | Platforms | macOS 13+ (Apple silicon first) only for v1 (hub ADR 0011); mobile via HavenKit (P3). Linux and Windows not planned |
@@ -164,6 +165,7 @@ scope) closed by hub ADR 0009: no tray. P17 (Linux UI) and P18 (Windows identity
 | 2026-12-03 | Hub ADR 0008: app assistants run in the DART (on `pi` via Slyyd, amended by ADR 0012); haven.v1.1 `assist/*`, `app_tools/call` |
 | 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions (development builds only since hub ADR 0011) |
 | 2026-12-28 | Proposed: a window app for setup, pairing and consent that runs only while it is open and carries `havend`. Keeps the reasons of hub ADR 0009 (no resident UI); needs the amendment to that ADR |
+| 2026-12-29 | Download and `havend` below 250,000 bytes each. For this the shipped `havend` compiles the standard library along, with a pinned stable compiler. Supersedes 2026-11-27, 1 MB and "stable Rust only" |
 | 2026-12-05 | Tray app removed (saves ~8.6 MB RAM, ~185 KB disk); macOS ships `havend` alone, signed + notarized, self-installing launch agent; consent via CLI. Supersedes 2026-11-28 "tray app" |
 | 2026-12-05 | `havend` memory < 2 MB idle and in use (CI gates); peer signature check runs in a short-lived child process |
 | 2026-12-05 | Hub ADR 0011: macOS only. Linux TLS, libsecret keystore, Linux peer identity and paths, systemd unit deleted; CI builds `havend` on macOS only, ubuntu keeps haven-core gates and fuzzing; contracts re-vendored at hub `8c74030` |
