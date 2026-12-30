@@ -57,8 +57,14 @@ jobs:
             --schema contracts/racp.v1.schema.json --lang rust-haven \
             --out crates/haven-core/src/racp.rs --label contracts/racp/v1/racp.schema.json
       - run: cargo fmt --all --check
-      - run: cargo clippy -p haven-core --all-targets -- -D warnings
-      - run: cargo test -p haven-core
+      - run: cargo clippy -p haven-core -p haven-installer --all-targets -- -D warnings
+      - run: cargo test -p haven-core -p haven-installer
+      # Updates, repairs, interruptions, many apps at once. Signatures and launchd are
+      # stand-ins here; the real ones are in the macos job (scripts/installer_check.py).
+      - name: Installer in every situation
+        run: |
+          cargo build -p haven-installer
+          scripts/installer_test.py target/debug/SlyyHavenInstaller
       - run: scripts/check_strings.py
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
