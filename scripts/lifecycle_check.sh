@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Take a signed Slyy Haven through its life on a real macOS login session:
 # upgrade from an older paired havend, server and network trouble, crash, login,
-# repair, rollback, uninstall, installing again. The device key is in the real login keychain; the
+# repair, rollback, uninstall, installing again, coming with the first Slyy app
+# and going with the last. The device key is in the real login keychain; the
 # server is scripts/stand_in_slyyd.py.
 #
 # It installs Haven for the current user, so it runs only on GitHub's
@@ -165,4 +166,34 @@ wait_link "after installing again" connected
 "$havend" unpair
 "$havend" uninstall
 rm -rf "$app" "$data" "$HOME/Library/Logs/Slyy Haven" "$slyyd"
+
+wait_for() { for _ in $(seq 60); do eval "$2" && return; sleep 0.5; done; fail "$1"; }
+host="/Applications/Slyy Check.app"
+watch="$HOME/Library/LaunchAgents/ai.slyy.haven.watch.plist"
+
+step "a Slyy app brings Haven"
+mkdir -p "$host/Contents/Helpers"
+plutil -create xml1 "$host/Contents/Info.plist"
+plutil -insert CFBundleIdentifier -string ai.slyy.check "$host/Contents/Info.plist"
+ditto "$1" "$host/Contents/Helpers/Slyy Haven.app"
+open "$host/Contents/Helpers/Slyy Haven.app"
+wait_for "Haven did not move into Applications" 'pgrep -f "^$havend|^$app/Contents/MacOS/SlyyHaven" >/dev/null'
+wait_for "the copy inside the app still runs" '! pgrep -f "^$host/" >/dev/null'
+codesign --verify --strict --deep "$app" || fail "the copy in Applications is damaged"
+xattr -r "$app" | grep -q com.apple.quarantine && fail "the copy still counts as a download"
+"$havend" install
+wait_for "nothing watches for the last app" '[ -e "$watch" ] && grep -q ai.slyy.check "$data/apps_seen" 2>/dev/null'
+osascript -e 'quit app id "ai.slyy.haven"' || pkill -x SlyyHaven || true
+
+step "Haven stays while a Slyy app is there"
+"$app/Contents/MacOS/SlyyHaven" --watch 1
+expect "version with an app left" "$version" "$(running)"
+
+step "the last Slyy app takes Haven along"
+rm -rf "$host"
+"$app/Contents/MacOS/SlyyHaven" --watch 1
+[ ! -e "$app" ] && [ ! -e "$agent" ] && [ ! -e "$watch" ] && [ ! -e "$data" ] || fail "something of Haven stays"
+launchctl print "$label" >/dev/null 2>&1 && fail "the agent is still loaded"
+launchctl print "gui/$(id -u)/ai.slyy.haven.watch" >/dev/null 2>&1 && fail "the watch is still loaded"
+in_keychain && fail "the device key stays in the keychain"
 echo "lifecycle: all steps passed" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

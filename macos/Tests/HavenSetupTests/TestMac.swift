@@ -11,11 +11,14 @@ struct TestMac {
     init(folder: String = "Applications") throws {
         home = FileManager.default.temporaryDirectory.appendingPathComponent("haven-\(UUID().uuidString)")
         installation = Installation(
-            app: home.appendingPathComponent("\(folder)/Slyy Haven.app"), version: Self.version, home: home)
+            app: home.appendingPathComponent("\(folder)/Slyy Haven.app"), version: Self.version, home: home, shared: nil)
         let bin = installation.program.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         try Self.script.write(to: installation.program, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: installation.program.path)
+        try "#!/bin/sh\necho \"$*\" >> \"$HOME/launchctl-calls\"\n"
+            .write(to: home.appendingPathComponent("launchctl"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.appendingPathComponent("launchctl").path)
         try set("version", Self.version)
         try set("link", "unpaired")
     }
@@ -31,8 +34,23 @@ struct TestMac {
         timeLimit: TimeInterval = 15, patience: TimeInterval = 10, isTurnedOff: @escaping () -> Bool = { false }
     ) -> HavenModel {
         HavenModel(
-            installation: installation, havend: havend(timeLimit: timeLimit), patience: patience, isTurnedOff: isTurnedOff)
+            installation: installation, havend: havend(timeLimit: timeLimit), patience: patience,
+            launchctl: Havend(program: home.appendingPathComponent("launchctl"), environment: ["HOME": home.path]),
+            isTurnedOff: isTurnedOff)
     }
+
+    /// Puts an app with this bundle identifier and version at `path`.
+    @discardableResult
+    func add(app path: String, id: String, version: String = "1") throws -> URL {
+        let app = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": id, "CFBundleShortVersionString": version]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        return app
+    }
+
+    func remove(_ path: String) throws { try FileManager.default.removeItem(at: home.appendingPathComponent(path)) }
 
     func set(_ name: String, _ value: String) throws {
         try value.write(to: home.appendingPathComponent(name), atomically: true, encoding: .utf8)

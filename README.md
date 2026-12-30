@@ -215,6 +215,7 @@ Users: [`docs/user_guide.md`](docs/user_guide.md), [Deutsch](docs/user_guide.de.
 
 - It runs the `havend` in its bundle and reads `status --json`; it never opens the socket. Deciding, pairing and revoking stay with the signature `ai.slyy.havend`. The pairing code goes to `havend pair -` through a pipe, not as an argument.
 - `havend` runs in place from the bundle, so there is one copy on disk and replacing the app is the update. The app installs the agent again when the agent's path or version differs.
+- One Haven for all Slyy apps: an app carries it and opens it, the last app to go takes it along (`SharedHaven.swift`, [spec](docs/spec.md#install-discovery-updates)).
 - Nothing stays resident. When an app asks for access, `havend` opens the app with `/usr/bin/open -b ai.slyy.haven`. While its window is visible the app asks `havend` for the state every 3 s.
 - It must run from an Applications folder: a copy on the disk image or in Downloads would leave the agent pointing at nothing.
 

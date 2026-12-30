@@ -153,7 +153,12 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 ## Install, discovery, updates
 
 - macOS: a signed, notarized `Slyy Haven.app` in a disk image, with `havend` (daemon + CLI) inside; `havend install`, run by the app, makes it a per-user launch agent
-  (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+; launchd owns the socket); see `docs/install_macos.md`. Which app ships it to users is still open (P15).
+  (`~/Library/LaunchAgents/ai.slyy.havend.plist`, macOS 13+; launchd owns the socket); see `docs/install_macos.md`.
+- One Haven for all Slyy apps (P15). Every app may carry a signed `Slyy Haven.app` in `Contents/Helpers` and open it. That copy puts
+  itself into Applications, unless one of the same or a newer version with the same signer is there; a damaged or foreign one is
+  replaced. It never downgrades. `launchd` starts `SlyyHaven --watch` (`ai.slyy.haven.watch`) at login and when an Applications folder
+  changes. If no app with an identifier `ai.slyy.*` is left there, and none of the known ones elsewhere, for five minutes, Haven
+  uninstalls itself: pairing, permissions, settings, key and app. A Haven that never saw a Slyy app stays.
 - Socket: `~/Library/Group Containers/<TeamID>.ai.slyy/haven.sock` (app group shared by all Slyy apps, P14).
 - State: `~/Library/Application Support/Slyy Haven`: `grants.json`,
   `config.json`; 0700 / 0600, atomic writes; no secrets. The device token is in the Keychain only.

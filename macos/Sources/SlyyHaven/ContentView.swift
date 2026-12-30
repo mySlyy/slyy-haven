@@ -28,8 +28,8 @@ struct ContentView: View {
             ProgressView("Setting up Haven…")
         case .moveToApplications:
             Message("Move Slyy Haven to Applications",
-                    text: "Drag Slyy Haven into your Applications folder, then open it from there.") {
-                Button("Open Applications Folder") { haven.openApplications() }.primary()
+                    text: "Haven works from your Applications folder, for all Slyy apps on this Mac.") {
+                Button("Move to Applications") { haven.perform { try $0.moveIn() } }.primary()
             }
         case .welcome:
             Message("Welcome to Slyy Haven",

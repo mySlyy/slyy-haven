@@ -17,7 +17,7 @@ german = dict(re.findall(r'^"(.+?)" = "(.+)";$', strings, re.M))
 
 # Literals that are not shown, by what stands before them.
 hidden = re.compile(r'(?:import .*|//.*|(?:verbatim|symbol|systemImage|id|forInfoDictionaryKey|fileURLWithPath): '
-                    r'|\?\? |Window\(|host: |== |as\? |hasSuffix\()$')
+                    r'|\?\? |Window\(|host: |== |as\? |hasSuffix\(|contains\(|withBundleIdentifier: )$')
 used = set()
 for line in source.splitlines():
     # A string literal; \(...) may contain one level of parentheses.
