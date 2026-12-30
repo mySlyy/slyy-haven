@@ -32,6 +32,7 @@ only secret is its own device credential".
 | OS TLS (SecureTransport), HTTPS proxy; `doctor` shows pairing and link state (no secrets) | |
 | One signed, notarized `havend` that installs itself as a per-user launch agent (`haven install`, [`docs/install_macos.md`](docs/install_macos.md)) | |
 | Slyy Haven app for macOS: setup, pairing, consent, connection state, uninstall ([The app](#the-app-macos)) | |
+| Installer inside the other Slyy apps ([`docs/desktop_apps.md`](docs/desktop_apps.md)), not run on a Mac yet | |
 
 ## haven.v1 methods
 
@@ -183,10 +184,13 @@ The code-signature check of a connecting app runs in a child process (`havend ve
 - `crates/haven-core` — JSON, JSON-RPC, HTTP/1.1 head and request writer, grants, WebSocket client framing (`ws`), SHA-1/SHA-256/base64 (`crypto`), pairing/pins/mapping (`link`), generated haven.v1 (`proto`) and RACP v1 (`racp`) types; dependency-free, fuzzed
 - `contracts/` — vendored hub schema + `hub_ref`
 - `crates/havend` — daemon + CLI (`haven` = symlink or `havend <cmd>`); peer identity, grants state, OS TLS, keystore, RACP link (`link.rs`)
+- `crates/haven-installer`: what the other Slyy apps carry to install and update Haven ([`docs/desktop_apps.md`](docs/desktop_apps.md))
 - `macos/`: the Slyy Haven app: `HavenSetup` (logic, no UI, tested on Linux too), `SlyyHaven` (SwiftUI)
 - `fuzz/` — cargo-fuzz targets (`json`, `rpc`, `http`, `grants`, `ws`); nightly only for fuzzing
 - `packaging/macos/havend.entitlements` — signing entitlements: the app group `<TeamID>.ai.slyy`, where the socket lives and which sandboxed Slyy apps share. Nothing else: no JIT, no unsigned memory. No comments in it, they would become part of the signature
 - `packaging/macos/Info.plist`, `scripts/build-macos.sh`, `scripts/bundle-macos.sh`, `scripts/dmg-macos.sh`, `scripts/notarize.sh`: programs, app bundle, disk image, notarization
+- `packaging/macos/Installer-Info.plist`, `scripts/installer-macos.sh`: the installer with Haven packed in it
+- `scripts/installer_test.py`: the installer in 40 situations on Linux; `scripts/installer_check.py`, `scripts/installer_host.swift`: inside two sandboxed apps on a GitHub-hosted Mac
 - `scripts/size-check.sh` — byte budget gate
 - `scripts/lifecycle_check.sh`: upgrade, crash, login, repair, rollback and uninstall on a GitHub-hosted runner
 - `scripts/window_check.sh`, `scripts/window.swift`: setup, pairing, permissions and trouble in the real window, used the way VoiceOver uses it
@@ -198,7 +202,7 @@ The code-signature check of a connecting app runs in a child process (`havend ve
 
 ## Install (macOS)
 
-Users: [`docs/user_guide.md`](docs/user_guide.md), [Deutsch](docs/user_guide.de.md). Without the app: [`docs/install_macos.md`](docs/install_macos.md).
+The other Slyy apps bring Haven along: [`docs/desktop_apps.md`](docs/desktop_apps.md). Users: [`docs/user_guide.md`](docs/user_guide.md), [Deutsch](docs/user_guide.de.md). Without the app: [`docs/install_macos.md`](docs/install_macos.md).
 
 `havend install` (`crates/havend/src/install.rs`) copies the binary to `~/Library/Application Support/Slyy Haven/bin/havend` (inside the app it stays in place and that path becomes a link), writes `~/Library/LaunchAgents/ai.slyy.havend.plist` (absolute path, `RunAtLoad`, restart on crash, stderr to `~/Library/Logs/Slyy Haven/havend.log`) and loads it with `launchctl bootstrap gui/<uid>`. Debug builds refuse to install. `AssociatedBundleIdentifiers` ties the agent to the app, so that macOS shows it as Slyy Haven in Login Items and asks for local network access in its name. `havend uninstall` reverses it; state and Keychain token stay.
 

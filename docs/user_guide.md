@@ -6,6 +6,8 @@ You need a Mac with an Apple chip (M1 or newer) and macOS 13 or later.
 
 ## Install
 
+Slyy Mailr and Slyy Writer bring Slyy Haven along. Look into your Applications folder: if **Slyy Haven** is there, open it and go on with [Connect](#connect). Otherwise:
+
 1. Download **SlyyHaven.dmg** and open it. The person who runs your Slyy server tells you where to get it.
 2. Drag **Slyy Haven** onto the **Applications** folder next to it.
 3. Open **Slyy Haven** from your Applications folder. macOS asks whether you want to open an app from the internet. Click **Open**.
@@ -51,8 +53,8 @@ If your Mac is lost or stolen, tell the person who runs your Slyy server at once
 
 ## Update
 
-Download the new SlyyHaven.dmg. Quit Slyy Haven if its window is open. Drag Slyy Haven onto Applications, click **Replace**, and open it once. Your connection and your permissions stay.
+Your Slyy apps update Haven when they start. To do it yourself, download the new SlyyHaven.dmg. Quit Slyy Haven if its window is open. Drag Slyy Haven onto Applications, click **Replace**, and open it once. Your connection and your permissions stay.
 
 ## Uninstall
 
-Open Slyy Haven, choose **Slyy Haven > Uninstall Slyy Haven…** from the menu bar and confirm. This removes Haven from your Mac, with its settings, its permissions and its key to the server.
+Open Slyy Haven, choose **Slyy Haven > Uninstall Slyy Haven…** from the menu bar and confirm. This removes Haven from your Mac, with its settings, its permissions and its key to the server. If you open another Slyy app later, it installs Haven again, and you have to connect it again.

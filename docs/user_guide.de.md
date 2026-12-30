@@ -6,6 +6,8 @@ Sie brauchen einen Mac mit Apple-Chip (M1 oder neuer) und macOS 13 oder neuer.
 
 ## Installieren
 
+Slyy Mailr und Slyy Writer bringen Slyy Haven mit. Sehen Sie im Ordner „Programme“ nach: Ist **Slyy Haven** dort, öffnen Sie es und gehen Sie weiter zu [Verbinden](#verbinden). Sonst:
+
 1. Laden Sie **SlyyHaven.dmg** und öffnen Sie die Datei. Wo es sie gibt, sagt Ihnen die Person, die Ihren Slyy-Server betreut.
 2. Ziehen Sie **Slyy Haven** auf den Ordner **Programme** daneben.
 3. Öffnen Sie **Slyy Haven** im Ordner „Programme“. macOS fragt, ob Sie eine App aus dem Internet öffnen möchten. Klicken Sie auf **Öffnen**.
@@ -51,8 +53,8 @@ Wenn Ihr Mac verloren geht oder gestohlen wird, sagen Sie sofort der Person Besc
 
 ## Aktualisieren
 
-Laden Sie die neue SlyyHaven.dmg. Beenden Sie Slyy Haven, falls das Fenster offen ist. Ziehen Sie Slyy Haven auf „Programme“, klicken Sie auf **Ersetzen** und öffnen Sie es einmal. Verbindung und Erlaubnisse bleiben erhalten.
+Ihre Slyy-Apps aktualisieren Haven, wenn sie starten. Wenn Sie es selbst tun möchten, laden Sie die neue SlyyHaven.dmg. Beenden Sie Slyy Haven, falls das Fenster offen ist. Ziehen Sie Slyy Haven auf „Programme“, klicken Sie auf **Ersetzen** und öffnen Sie es einmal. Verbindung und Erlaubnisse bleiben erhalten.
 
 ## Deinstallieren
 
-Öffnen Sie Slyy Haven, wählen Sie in der Menüleiste **Slyy Haven > Slyy Haven deinstallieren …** und bestätigen Sie. Das entfernt Haven von Ihrem Mac, mit allen Einstellungen, Erlaubnissen und dem Schlüssel für den Server.
+Öffnen Sie Slyy Haven, wählen Sie in der Menüleiste **Slyy Haven > Slyy Haven deinstallieren …** und bestätigen Sie. Das entfernt Haven von Ihrem Mac, mit allen Einstellungen, Erlaubnissen und dem Schlüssel für den Server. Wenn Sie später eine andere Slyy-App öffnen, installiert sie Haven wieder, und Sie müssen es neu verbinden.
