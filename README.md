@@ -72,6 +72,11 @@ not retriable). Bad params: `-32602`, message names the field.
   `SecCertificateCopyKey`, SPKI rebuilt for EC P-256/P-384 and RSA). No match: no token is sent, state `repair_needed`, no retries until
   paired again; never a WebPKI-only fallback. A code without pins (today's desktop QR) pairs with
   WebPKI only and `link/status` says `spki_pinned:false`.
+- **Trust at an IP address** (proposed, hub ADR 0018; IPv4 only). With a pin in the code, the pin takes the place
+  of the public authorities: the handshake stops at the server's certificate, its key must match a pin, and the OS
+  then checks address, dates and purpose with that one certificate as the only anchor. Without a pin the rule above
+  applies. `scripts/ip_trust_check.py` runs this in macOS CI against TLS servers on the same Mac. Reasons,
+  trade-offs and open points: [docs/spec.md](docs/spec.md#connection-to-the-dart).
 - **Link.** One I/O thread owns the WebSocket (RFC 6455 client in `haven-core/src/ws.rs`, bearer
   in the `Authorization` header only, subprotocol `pi-racp.v1.jsonrpc`, masked frames, 4 MiB
   message cap). Apps never touch it: requests are queued and the thread is woken through a pipe;
@@ -150,11 +155,11 @@ The download has to stay below 250,000 bytes. Measured on the signed files of 0.
 
 | | Bytes | Before (0.3.0) | Gate in CI |
 | --- | --- | --- | --- |
-| Disk image | 245,674 | 564,743 | 250,000 (`DMG_LIMIT`) |
-| `havend` | 248,272 | 510,960 | 250,000 (`HAVEND_LIMIT`) |
-| App on disk: `havend`, window (346,864), icon (18,784), texts | 628,915 | 1,016,847 | 665,600 (`APP_LIMIT`) |
+| Disk image | 245,654 | 564,743 | 250,000 (`DMG_LIMIT`) |
+| `havend` | 248,880 | 510,960 | 250,000 (`HAVEND_LIMIT`) |
+| App on disk: `havend`, window (346,864), icon (18,784), texts | 629,599 | 1,016,847 | 665,600 (`APP_LIMIT`) |
 
-**The installed app is above 250 KB.** It holds two programs, and `havend` alone takes 248 KB of them. Only `havend` without a window would be below. A window written with AppKit in Objective-C would be smaller than the one in SwiftUI, but not small enough: an empty one already has 51 KB.
+**The installed app is above 250 KB.** It holds two programs, and `havend` alone takes 249 KB of them. Only `havend` without a window would be below. A window written with AppKit in Objective-C would be smaller than the one in SwiftUI, but not small enough: an empty one already has 51 KB.
 
 What makes the difference:
 
@@ -170,7 +175,7 @@ Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_js
 
 ## Memory
 
-`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use. CI gates on the signed binary with `scripts/footprint_check.py`: idle `HAVEND_MEM_IDLE_KB`, in use (after 5 app connections) `HAVEND_MEM_IN_USE_KB`. On GitHub's macOS 15 runner it is 1,393 KB idle and 1,569 KB in use (0.3.0: 1,713 and 2,161). A Mac shows 0.25 to 0.5 MB less (2026-12-05).
+`havend` must stay under 2 MB (phys_footprint, what Activity Monitor shows), idle and in use. CI gates on the signed binary with `scripts/footprint_check.py`: idle `HAVEND_MEM_IDLE_KB`, in use (after 5 app connections) `HAVEND_MEM_IN_USE_KB`. On GitHub's macOS 15 runner it is 1,377 KB idle and 1,569 KB in use (0.3.0: 1,713 and 2,161). A Mac shows 0.25 to 0.5 MB less (2026-12-05).
 
 Almost all of it belongs to macOS. A process that does nothing but sleep takes 913 KB there, and 1,601 KB once Security and CoreFoundation are loaded, which TLS, the Keychain and the signature check need. So 250 KB of memory cannot be reached. Those two were measured with malloc's nano zone, which reserves memory for programs with many small blocks. The launch agent turns it off (`MallocNanoZone=0`), and `havend` takes 0.2 MB less.
 

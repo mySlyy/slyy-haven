@@ -112,6 +112,9 @@ jobs:
         run: |
           cargo build -p havend --target aarch64-apple-darwin
           scripts/smoke_debug_havend.py target/aarch64-apple-darwin/debug/havend
+      # The system's TLS and certificate check against servers with their own certificates.
+      - name: Servers at an IP address
+        run: scripts/ip_trust_check.py target/aarch64-apple-darwin/debug/havend
       - uses: actions/upload-artifact@v4
         with:
           name: havend-debug-macos-arm64
@@ -361,6 +364,8 @@ jobs:
           # A check that failed may have left its Haven behind.
           installed="/Applications/Slyy Haven.app"
           [ ! -e "$installed" ] || { "$installed/Contents/MacOS/havend" uninstall || true; rm -rf "$installed"; }
+          # A server at an IP address first, while the Mac knows no authority of the test.
+          scripts/journey_check.py "$volume/Slyy Haven.app" "$client" "$HAVEN_TEAM_ID" window/address address
           scripts/journey_check.py "$volume/Slyy Haven.app" "$client" "$HAVEN_TEAM_ID" window/journey
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

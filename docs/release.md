@@ -30,9 +30,25 @@ Never delete a published release. Mark a bad one as pre-release, so that `latest
 
 ## What the DART needs
 
-Haven trusts a server only if macOS trusts its certificate for that host name and, when the pairing code carries pins, if the key matches (hub ADR 0005). There is no switch to skip this, and the app does not install certificates.
+Haven connects to the user's own DART at the address in the pairing code; there is no central Haven server. It always checks the certificate. There is no switch to skip this, and the app does not install certificates. [spec.md](spec.md#connection-to-the-dart) compares the two kinds of address and lists what is still open.
 
-- **Production.** A certificate from a public certificate authority for the DART's own DNS name. Nothing has to be done on the Mac. A DART that cannot be reached from the internet can get one through the DNS-01 challenge.
+### IP address (proposed, hub ADR 0018)
+
+The recommended standard if ADR 0018 is accepted. Do not rely on it for a release before that. It needs no DNS name, no public certificate and nothing installed on the Mac.
+
+- The DART has a stable IPv4 address that the Mac can reach.
+- The DART creates its own key at first start. The key is never part of an image or a snapshot that is copied.
+- The DART issues its own certificate: for server use, with the IP address as subject alternative name. ADR 0018 proposes a lifetime of at most 398 days.
+- Renewal keeps the same key. A different key ends the connection, unless it is the next key named in the pairing code.
+- The pairing code contains the address and the fingerprint of the key. Without the fingerprint, Haven refuses such a certificate.
+
+No DART creates this key and certificate by itself yet.
+
+### Hostname (accepted, hub ADR 0005)
+
+Stays supported. Each DART has its own hostname; it is not a name that users share. macOS has to trust the certificate for that hostname and, if the pairing code has a fingerprint, the key has to match too.
+
+- **Public certificate authority.** Nothing has to be done on the Mac. A DART that cannot be reached from the internet can get a certificate through the DNS-01 challenge.
 - **Company certificate authority.** The company's device management installs its root certificate on the Macs. Users do nothing.
 - **Internal test**, while the DART has neither of these. For named test Macs only and never part of instructions to users:
   1. Make an authority for this test on a computer that is not the DART, valid for as long as the test takes, and issue the DART's certificate with it. The authority's key stays there; the DART gets only its own key and certificate.

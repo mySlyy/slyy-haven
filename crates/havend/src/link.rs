@@ -13,6 +13,7 @@ use crate::keystore;
 use crate::net::{self, Conn};
 use crate::runs::{Run, Step};
 use crate::state::{Paired, Shared, Writer};
+use crate::tls::IsPaired;
 use haven_core::assist;
 use haven_core::crypto::hex;
 use haven_core::json::{self, Value};
@@ -21,7 +22,9 @@ use haven_core::proto::{self, error_code as code, LinkStatusState as LS};
 use haven_core::racp::{self, method as rm};
 use haven_core::rpc::{self, RpcError};
 use haven_core::ws::{self, Msg};
+use std::cell::Cell;
 use std::io::{self, BufWriter, Read, Write};
+use std::net::IpAddr;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -109,16 +112,28 @@ impl Ws {
     /// TCP + TLS, pin check, then the upgrade. The token is sent only after
     /// the server key passed the pin check.
     pub fn open(ep: &Endpoint, token: &str, p: &Paired) -> Result<Ws, Fail> {
-        let mut conn = net::connect(&ep.url.host, ep.url.port, ep.tls, CALL_TIMEOUT)?;
-        // WebPKI (hostname, trust store) was checked in the handshake; the
-        // pin comes on top of it. Plain ws:// exists only for loopback.
+        let other_key = Cell::new(false);
+        let is_paired = |spki: &[u8]| {
+            let pins = hl::check_pins(spki, p.spki.as_ref(), p.spki_next.as_ref());
+            other_key.set(pins != PinCheck::Match);
+            !other_key.get()
+        };
+        // Public authorities vouch for names. For an IP address the pin takes
+        // their place; without a pin the system decides, as for a name.
+        let by_key = p.spki.is_some() && ep.url.host.parse::<IpAddr>().is_ok();
+        let by_key = by_key.then_some(&is_paired as IsPaired);
+        let conn = net::connect(&ep.url.host, ep.url.port, ep.tls, CALL_TIMEOUT, by_key);
+        if other_key.get() {
+            return Err(Fail::Pin);
+        }
+        let mut conn = conn?;
+        // The certificate (host, dates, trust) was checked in the handshake;
+        // the pin comes on top of it. At an IP address it was checked there
+        // too; once more here, so that no way past the handshake skips it.
+        // Plain ws:// exists only for loopback.
         match &conn {
-            Conn::Tls(t) if p.spki.is_some() => {
-                let spki = t.peer_spki()?;
-                let (a, b) = (p.spki.as_ref(), p.spki_next.as_ref());
-                if hl::check_pins(&spki, a, b) != PinCheck::Match {
-                    return Err(Fail::Pin);
-                }
+            Conn::Tls(t) if p.spki.is_some() && !is_paired(&t.peer_spki()?) => {
+                return Err(Fail::Pin);
             }
             _ => {}
         }

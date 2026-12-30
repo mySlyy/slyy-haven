@@ -50,7 +50,50 @@ Slyy Desktop · Mailr · Shot · haven CLI
    model providers (keys in Slyyd) · data sources (as the user, through Slyyd's egress proxy)
 ```
 
-Haven talks only to Slyyd, never to `pi` directly.
+Haven talks only to Slyyd, never to `pi` directly. The diagram shows the accepted architecture, with the edge
+router in the path. The proposal in the next section leaves the route to a DART at an IP address open.
+
+### Connection to the DART
+
+Haven runs on the user's device and connects to one server, the user's own DART. There is no central Haven server
+that users share. The pairing code contains the DART's address and the fingerprint of its public key (`spki`, and
+`spki_next` for a planned key change). Codes without a fingerprint exist and are limited as described below.
+
+| | Hostname | IP address |
+| --- | --- | --- |
+| Status | Accepted, hub ADR 0005 | **Proposed**, hub ADR 0018; implemented in this branch for evaluation |
+| Address in the code | The DART's own hostname | The DART's own IPv4 address |
+| What establishes trust | An authority that macOS trusts, plus the fingerprint if the code has one | The fingerprint, instead of an authority |
+| What macOS checks | Trust chain, hostname, dates, purpose, algorithms | IP address, dates, purpose, algorithms, with the server's own certificate as the only anchor |
+| Needed per DART | Hostname in DNS, certificate from a trusted authority | Key and certificate that the DART creates itself |
+| Needed on the Mac | Nothing with a public authority | Nothing |
+
+A code with an IP address but no fingerprint is treated like a hostname: macOS has to trust the certificate. In
+every case a failed check ends the connection before a token is sent, and there is no way to override it.
+
+**Why the proposal recommends IP addresses.** It assumes that every DART has a stable IP address of its own. A
+hostname then only adds a DNS name and a public certificate to manage for each DART. Public certificates for an
+IP address do not cover every DART: they last about six days and need a public address that the authority can
+reach. The pairing code already identifies the DART by its key.
+
+**Trade-offs**
+
+- No authority can revoke the key. A stolen key has to be replaced, and devices need new pairing codes.
+- The code has to reach the user through a trusted channel. A false code can point to a false server, and an IP
+  address is harder to recognise than a name. The app shows the address before it connects.
+- A new IP address needs a new pairing code.
+- IPv6 addresses are not covered.
+
+**Compatibility**
+
+- The formats of the pairing code, RACP and haven.v1 do not change. Hostname pairings work as before.
+- A Haven without this change refuses a certificate that a DART issued itself, even if the fingerprint matches.
+- A code without a fingerprint, such as today's desktop QR, cannot pair with such a certificate.
+- Provisioning: each DART has to create its key itself, issue the certificate for its address, renew it with the
+  same key, and put address and fingerprint into the code. Not built yet; see [release.md](release.md#what-the-dart-needs).
+- Edge routing: the router finds a DART by the hostname in the TLS handshake (SNI). A connection to an
+  IP address carries no hostname, so a DART needs its own address, or its own port on a shared one. How a
+  suspended DART is woken without a hostname is also open.
 
 ## Clients
 
@@ -74,7 +117,7 @@ Haven talks only to Slyyd, never to `pi` directly.
 | H1 | "Haven itself" (decide, revoke, config): macOS release → verified signature `ai.slyy.havend`; elsewhere the daemon's own executable (same-user boundary accepted, P24) | Done |
 | L1 | Pair with Slyyd by QR / code (`ppt1.` → `connection/pair` → `pdt1.` in the OS keystore), roles controller + approver, never the terminal scope (hub ADR 0005, 0007) | Phase 3 |
 | L2 | RACP link: one I/O thread, write queue, `connection/initialize`, 25 s ping, reconnect with backoff, close 4401 → `repair_needed` | Phase 3 |
-| L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only | Phase 3 |
+| L3 | Trust: WebPKI + SPKI pin (`spki` or `spki_next`); mismatch on both → refuse, `repair_needed`, never WebPKI only. Proposed (hub ADR 0018): for a code with an IP address and a pin, the pin replaces the public authority; all other checks stay | Phase 3 |
 | M1 | `chat/stream` → RACP `completion/stream` (classes fast, smart; vision / embed error until RACP has them), idempotent, `app` = caller's app key | Phase 3 |
 | M2 | `chat/cancel` → `completion/cancel`; an app's streams are cancelled when it disconnects | Phase 3 |
 | A1 | haven.v1.1 `assist/*` + `app_tools/call` mapped to RACP sessions/turns (hub ADR 0008) | Runs, cancel and app tools done; `assist/confirm` waits for slyyd W1-W3 |
@@ -134,9 +177,9 @@ read-only tools → `app_tools/call` round trips (30 s timeout) → proposals �
 
 | Measure | Target |
 | --- | --- |
-| Download | < 250,000 bytes (245,674 on 2026-12-29) |
-| Installed | `Slyy Haven.app` with `havend` in it: 628,915 bytes on 2026-12-29; CI fails above 665,600. 250,000 is not reached with a window ([README](../README.md#size)) |
-| `havend` binary | < 250,000 bytes signed (248,272 on 2026-12-29) |
+| Download | < 250,000 bytes (245,654 on 2026-12-29) |
+| Installed | `Slyy Haven.app` with `havend` in it: 629,599 bytes on 2026-12-29; CI fails above 665,600. 250,000 is not reached with a window ([README](../README.md#size)) |
+| `havend` binary | < 250,000 bytes signed (248,880 on 2026-12-29) |
 | Memory idle / in use / per stream | < 2 MB idle and in use on a Mac (CI gates both; decision 2026-12-05; signature check in a child process) / ≤ 1 MB per stream |
 | Added latency to first token | ≤ 5 ms over Slyyd's own |
 | Concurrent streams | ≥ 64 (Slyyd allows 4 open completion streams per device, spec 001) |
@@ -166,6 +209,7 @@ scope) closed by hub ADR 0009: no tray. P17 (Linux UI) and P18 (Windows identity
 | 2026-12-04 | P24: same-user boundary accepted on Linux for consent decisions (development builds only since hub ADR 0011) |
 | 2026-12-28 | Proposed: a window app for setup, pairing and consent that runs only while it is open and carries `havend`. Keeps the reasons of hub ADR 0009 (no resident UI); needs the amendment to that ADR |
 | 2026-12-29 | Download and `havend` below 250,000 bytes each. For this the shipped `havend` compiles the standard library along, with a pinned stable compiler. Supersedes 2026-11-27, 1 MB and "stable Rust only" |
+| 2026-12-28 | Proposed, not decided: a DART at an IP address is trusted by the fingerprint in the pairing code (hub ADR 0018, would amend 0005). Recommended as the standard; hostnames stay supported |
 | 2026-12-05 | Tray app removed (saves ~8.6 MB RAM, ~185 KB disk); macOS ships `havend` alone, signed + notarized, self-installing launch agent; consent via CLI. Supersedes 2026-11-28 "tray app" |
 | 2026-12-05 | `havend` memory < 2 MB idle and in use (CI gates); peer signature check runs in a short-lived child process |
 | 2026-12-05 | Hub ADR 0011: macOS only. Linux TLS, libsecret keystore, Linux peer identity and paths, systemd unit deleted; CI builds `havend` on macOS only, ubuntu keeps haven-core gates and fuzzing; contracts re-vendored at hub `8c74030` |

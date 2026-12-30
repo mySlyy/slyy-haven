@@ -55,7 +55,7 @@ alias haven="$HOME/Library/Application Support/Slyy Haven/bin/havend"
 
 ## 4. Activate
 
-Before you start: the Mac must reach the DART's address, and macOS must trust the DART's certificate. Haven has no switch to skip that check.
+Before you start: the Mac must reach the DART's address. For a DART with a hostname, macOS must trust its certificate. Proposed (hub ADR 0018): for a DART with an IP address, the fingerprint in the pairing code takes the place of that trust, and macOS still checks the address and dates of the certificate. Haven has no switch to skip these checks.
 
 ```sh
 haven status                        # "running; …"
@@ -96,7 +96,7 @@ State (`~/Library/Application Support/Slyy Haven`: grants, pairing; no secrets),
 | `haven status`: not running | `launchctl print gui/$(id -u)/ai.slyy.havend` (state, last exit code); the log |
 | `install` says "does not answer" | the log; `launchctl print gui/$(id -u)/ai.slyy.havend` (`last exit code`) |
 | CLI says the socket belongs to another user | `HAVEN_SOCKET` set in your shell points elsewhere; unset it (launchd itself shows as uid 0 and is accepted) |
-| `haven pair` fails with a TLS error | the address in the code, the way there (VPN), and that macOS trusts the DART's certificate: Safari must open `https://<address>/` without a certificate warning |
+| `haven pair` fails with a TLS error | the address in the code and the way there (VPN). Hostname: macOS must trust the certificate, so Safari must open `https://<hostname>/` without a certificate warning. IP address with a fingerprint in the code: the certificate must be valid today and issued for this address; a warning in Safari is expected |
 | `link: connecting` for more than half a minute | the DART is off or not reachable; Haven keeps trying, at least every 30 s |
 | `link: repair_needed` | the DART's key is not one of the two in the pairing. Ask whoever runs the DART; if the change was planned, pair again |
 | `link: revoked` | this device was removed at the DART; pair again |
