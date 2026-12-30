@@ -13,7 +13,7 @@ You need a Mac with an Apple chip (M1 or newer) and macOS 13 or later.
 
 ## Connect
 
-1. Ask the person who runs your Slyy server for a **pairing code**. It works once and only for a few minutes.
+1. Ask the person who runs your Slyy server for a **pairing code**. It usually starts with `slyy_`, works once and only for a few minutes.
 2. Copy the whole code, click **Paste** in Slyy Haven and check that the server shown is yours.
 3. Click **Connect**. If macOS asks whether Slyy Haven may find devices on your local network, click **Allow**.
 
@@ -35,6 +35,7 @@ To change your mind later, open Slyy Haven:
 | What you see | What to do |
 | --- | --- |
 | The pairing code has expired or is not accepted | Ask for a new code. A code works only once. |
+| This code needs a newer version of Haven | Install the current Slyy Haven, then paste the code again. |
 | Haven cannot reach the server | Check your internet connection. Connect to your VPN or company network if you normally need it. Then check System Settings, Privacy & Security, Local Network: Slyy Haven must be on. |
 | This Mac cannot confirm that the server is genuine | Do not try to work around it. Click **Copy Details** and send them to the person who runs the server. |
 | This Mac is no longer connected | Somebody removed the Mac at the server. Ask for a new pairing code and click **Connect Again**. |

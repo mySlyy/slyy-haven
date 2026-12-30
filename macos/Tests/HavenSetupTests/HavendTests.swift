@@ -62,6 +62,9 @@ final class HavendTests {
         #expect(try await problem("hello") == .notACode)
         #expect(try await problem(code.replacingOccurrences(of: "\"slyy\":1", with: "\"slyy\":2")) == .notACode)
         #expect(try await problem(with("https://slyy.example.com")) == .notACode)
+        #expect(try await problem("slyy_AQJeC-EAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICc2x5eS5leGFtcGxlLmNvbXs40Mw") == .expired)
+        #expect(try await problem(String(PairingCodeTests.short.dropLast())) == .notACode)
+        #expect(try await problem("slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICbm8tc3VjaC1ob3N0LmludmFsaWQrzq3a") == .unreachable)
         #expect(try await problem(with("ws://127.0.0.1:1/v1/racp/ws")) == .unreachable)
         #expect(try await problem(with("wss://no-such-host.invalid/v1/racp/ws")) == .unreachable)
     }
@@ -72,6 +75,9 @@ final class HavendTests {
     /// those in `link.rs`, `net.rs` and `server.rs`.
     @Test(arguments: [
         ("Slyyd refused the pairing code (HTTP 401)", PairingProblem.refused),
+        ("PAIRING_FAILED: the pairing code is unknown or already used", .refused),
+        ("Slyyd refused the pairing code (HTTP 429)", .other),
+        ("Slyyd refused the pairing code (HTTP 503)", .other),
         ("Slyyd did not grant a controller device token", .notAllowed),
         ("Slyyd's key matches neither pin in the pairing code", .wrongServer),
         ("keystore: User interaction is not allowed.", .keychain),
@@ -99,6 +105,13 @@ final class HavendTests {
         #expect(request.id == "r1")
         #expect(request.app.bundleID == "ai.slyy.mailr")
         #expect(request.app.access == .init(classes: ["flash"], agent: true))
+    }
+
+    @Test func showsTheServersNameAsItIs() throws {
+        let status = try HavenStatus(json: #"""
+            {"version":"0.3.0","link":{"state":"connected","url":"wss://xn--80ak6aa92e.com/v1/racp/ws"},"grants":{"apps":[],"pending":[]}}
+            """#)
+        #expect(status.host == "xn--80ak6aa92e.com")
     }
 
     @Test func anUnsignedAppHasNoBundleIdentifier() {

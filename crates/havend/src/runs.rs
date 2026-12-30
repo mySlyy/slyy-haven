@@ -79,7 +79,7 @@ impl Run {
             ("session", session),
             more,
         ];
-        audit.write(event, who);
+        audit.write(event, &who);
     }
 
     /// The app hears nothing after this.
@@ -280,7 +280,7 @@ impl Inner {
         let Some((i, run_id, w)) = to else {
             match of {
                 Some(i) => self.runs[i].audit(&self.audit, "tool.refused", tool),
-                None => self.audit.write("tool.refused", [tool]),
+                None => self.audit.write("tool.refused", &[tool]),
             }
             let failed = assist::tool_text("TOOL_FAILED: the app does not offer this tool", true);
             self.queue.push(rpc::result(id, failed));

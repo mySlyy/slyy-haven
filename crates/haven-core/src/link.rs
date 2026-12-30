@@ -2,7 +2,7 @@
 //! pairing code parsing, endpoint rules, SPKI pins, and the haven.v1 ↔ RACP
 //! mapping for `chat/*` ↔ `completion/*`.
 
-use crate::crypto::{b64_decode, sha256};
+use crate::crypto::{b64, b64_decode, sha256};
 use crate::http::Url;
 use crate::json::{self, Value};
 use crate::proto::{self, error_code as code};
@@ -12,6 +12,8 @@ pub const WS_PATH: &str = "/v1/racp/ws";
 pub const SUBPROTOCOL: &str = "pi-racp.v1.jsonrpc";
 pub const PAIRING_PREFIX: &str = "ppt1.";
 pub const DEVICE_PREFIX: &str = "pdt1.";
+/// Start of a pairing code in one string (hub ADR 0016).
+pub const SHORT_PREFIX: &str = "slyy_";
 /// RACP protocol version Haven speaks (`connection/initialize`).
 pub const RACP_VERSION: &str = "1.0";
 /// WebSocket close code: the device token was revoked.
@@ -41,7 +43,7 @@ impl Endpoint {
     }
 }
 
-/// A pairing code: the QR payload, or a bare `ppt1.` token plus a URL.
+/// A pairing code: the QR payload, the short form of it, or a bare `ppt1.` token plus a URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingCode {
     pub url: String,
@@ -63,11 +65,65 @@ pub fn parse_pin(s: &str) -> Option<[u8; 32]> {
     b64_decode(s)?.try_into().ok()
 }
 
-/// Parse a pairing code at time `now` (Unix seconds). `{"slyy":1,"url",
-/// "token","exp"[,"spki"[,"spki_next"]]}`; unknown keys are ignored.
+/// CRC-32 as in zip and PNG.
+fn crc32(data: &[u8]) -> u32 {
+    !data.iter().fold(!0, |crc, b| {
+        (0..8).fold(crc ^ u32::from(*b), |c, _| {
+            (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+        })
+    })
+}
+
+/// The short form after its prefix: base64url of version `1`, the number of
+/// pins (1 or 2), the expiry in Unix seconds (4 bytes, big endian), the token's
+/// 32 bytes, the pins, the host with `:port` unless it is 443, and a CRC-32 of
+/// all that (4 bytes, big endian). The CRC tells an incomplete copy from a
+/// complete one; a forged code is up to the pins and the user to notice.
+fn parse_short(code: &str, now: i64) -> Result<PairingCode, String> {
+    let bad = "pairing code is damaged or incomplete";
+    let bytes = b64_decode(code).ok_or(bad)?;
+    let (b, crc) = bytes.split_last_chunk::<4>().ok_or(bad)?;
+    if crc32(b) != u32::from_be_bytes(*crc) {
+        return Err(bad.into());
+    }
+    if b.first() != Some(&1) {
+        return Err("unsupported pairing code version".into());
+    }
+    let part = |at: usize| b.get(at..at + 32)?.try_into().ok();
+    let pins = b.get(1).filter(|n| matches!(n, 1 | 2)).ok_or(bad)?;
+    let host = b.get(38 + 32 * usize::from(*pins)..).ok_or(bad)?;
+    let host = std::str::from_utf8(host).map_err(|_| bad)?;
+    let url = ["wss://", host, WS_PATH].concat();
+    // Also refuses a host that is more than a name and a port.
+    Endpoint::parse(&url).ok_or(bad)?;
+    let exp = b[2..6].iter().fold(0, |t, b| t << 8 | i64::from(*b));
+    if exp <= now {
+        return Err(EXPIRED.into());
+    }
+    let mut token = PAIRING_PREFIX.to_string();
+    token.extend(b64(&b[6..38]).bytes().filter_map(|c| match c {
+        b'=' => None,
+        b'+' => Some('-'),
+        b'/' => Some('_'),
+        c => Some(c as char),
+    }));
+    Ok(PairingCode {
+        url,
+        token,
+        spki: part(38),
+        spki_next: if *pins == 2 { part(70) } else { None },
+    })
+}
+
+const EXPIRED: &str = "pairing code expired; ask for a new one";
+
+/// Parse a pairing code at time `now` (Unix seconds): `slyy_…`, or
+/// `{"slyy":1,"url","token","exp"[,"spki"[,"spki_next"]]}`, where unknown keys
+/// are ignored.
 pub fn parse_pairing(code: &str, url: Option<&str>, now: i64) -> Result<PairingCode, String> {
     let code = code.trim();
-    if !code.starts_with('{') {
+    let short = code.strip_prefix(SHORT_PREFIX);
+    if short.is_none() && !code.starts_with('{') {
         let url = url.ok_or("a bare pairing code needs the Slyyd URL")?;
         Endpoint::parse(url).ok_or("URL must be wss://<host>/v1/racp/ws")?;
         if !token_ok(code) {
@@ -83,6 +139,9 @@ pub fn parse_pairing(code: &str, url: Option<&str>, now: i64) -> Result<PairingC
     if url.is_some() {
         return Err("url only goes with a bare pairing code".into());
     }
+    if let Some(short) = short {
+        return parse_short(short, now);
+    }
     let v = json::parse(code).map_err(|_| "pairing code is not JSON")?;
     let s = |k: &str| v.get(k).and_then(Value::as_str);
     if v.get("slyy").and_then(Value::as_f64) != Some(1.0) {
@@ -97,7 +156,7 @@ pub fn parse_pairing(code: &str, url: Option<&str>, now: i64) -> Result<PairingC
         .and_then(parse_time)
         .ok_or("pairing code has no valid exp")?;
     if exp <= now {
-        return Err("pairing code expired; ask for a new one".into());
+        return Err(EXPIRED.into());
     }
     let pin = |k: &str| match v.get(k) {
         None | Some(Value::Null) => Ok(None),
@@ -433,6 +492,83 @@ mod tests {
         let bare = parse_pairing("ppt1.abcdefghijklmnop", Some("wss://d/v1/racp/ws"), now);
         assert_eq!(bare.unwrap().url, "wss://d/v1/racp/ws");
         assert!(parse_pairing("ppt1.abcdefghijklmnop", None, now).is_err());
+    }
+
+    /// Made with a separate encoder. slyyd's tests (`pairing_code.rs`) hold
+    /// the first two as what it issues.
+    const SHORT: &str = "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICc2x5eS5leGFtcGxlLmNvbX7brmM";
+    const ONE_PIN: &str = "slyy_AQHypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAXNseXkuZXhhbXBsZS5jb21pgSBn";
+    /// Another port, and a token with `-` and `_` in it.
+    const PORT: &str = "slyy_AQLypSOA----____ABD7777___8AEPvvvv___wAQ----____ABABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICZGFydC5leGFtcGxlLmNvbTo4NDQznU7iEQ";
+    const VERSION_2: &str = "slyy_AgLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICc2x5eS5leGFtcGxlLmNvbShAalA";
+    /// No host, a path, a user name, a query, a port that does not exist, a
+    /// letter outside ASCII, a zero byte; no pin, three pins.
+    const BAD: [&str; 9] = [
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICEyXpNw",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICYS5leGFtcGxlL3ghqzew",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICdXNlckBhLmV4YW1wbGU0ufe6",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICYS5leGFtcGxlP3hraSXh",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICYS5leGFtcGxlOjk5OTk53RiZuA",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICw6QuZXhhbXBsZS0sfiE",
+        "slyy_AQLypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICYQBi8HQXlQ",
+        "slyy_AQDypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9zbHl5LmV4YW1wbGUuY29teN95dw",
+        "slyy_AQPypSOAAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQFzbHl5LmV4YW1wbGUuY29tqXgiww",
+    ];
+
+    #[test]
+    fn short_pairing_codes() {
+        let exp = 4_070_908_800;
+        let p = parse_pairing(&format!(" {SHORT}\n"), None, exp - 1).unwrap();
+        let token = "ppt1.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+        assert_eq!(p.url, "wss://slyy.example.com/v1/racp/ws");
+        assert_eq!(p.token, token);
+        assert_eq!((p.spki, p.spki_next), (Some([1; 32]), Some([2; 32])));
+        let p = parse_pairing(ONE_PIN, None, 0).unwrap();
+        assert_eq!((p.spki, p.spki_next), (Some([1; 32]), None));
+        let p = parse_pairing(PORT, None, 0).unwrap();
+        assert_eq!(p.url, "wss://dart.example.com:8443/v1/racp/ws");
+        assert_eq!(p.token, "ppt1.----____ABD7777___8AEPvvvv___wAQ----____ABA");
+
+        let error = |code: &str, now| parse_pairing(code, None, now).unwrap_err();
+        assert!(error(SHORT, exp).contains("pairing code expired"));
+        assert!(error(VERSION_2, 0).contains("unsupported pairing code version"));
+        assert!(parse_pairing(SHORT, Some("wss://d/v1/racp/ws"), 0).is_err());
+        for code in BAD {
+            assert!(error(code, 0).contains("pairing code"), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_short_pairing_code_is_refused() {
+        for n in 0..SHORT.len() {
+            assert!(parse_pairing(&SHORT[..n], None, 0).is_err(), "{n}");
+            let other = if SHORT.as_bytes()[n] == b'x' {
+                "y"
+            } else {
+                "x"
+            };
+            let code = format!("{}{other}{}", &SHORT[..n], &SHORT[n + 1..]);
+            assert!(parse_pairing(&code, None, 0).is_err(), "{code}");
+        }
+        assert!(parse_pairing(&format!("{SHORT}A"), None, 0).is_err());
+        assert!(parse_pairing(&SHORT.replace('_', "-"), None, 0).is_err());
+    }
+
+    #[test]
+    fn a_short_pairing_code_of_any_length_is_read_safely() {
+        let mut body = b64_decode(&SHORT[SHORT_PREFIX.len()..]).unwrap();
+        body.truncate(body.len() - 4);
+        // Shorter than that there is no room for the pins and a host.
+        for (pins, least) in [(0, usize::MAX), (1, 71), (2, 103), (255, usize::MAX)] {
+            body[1] = pins;
+            for n in 0..=body.len() {
+                let mut b = body[..n].to_vec();
+                b.extend(crc32(&b).to_be_bytes());
+                let code = format!("{SHORT_PREFIX}{}", b64(&b));
+                let ok = parse_pairing(&code, None, 0).is_ok();
+                assert!(n >= least || !ok, "{pins} pins, {n} bytes");
+            }
+        }
     }
 
     // Keys made with `openssl ecparam` / `openssl genrsa`; the DER is

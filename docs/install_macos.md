@@ -63,7 +63,7 @@ pbpaste | haven pair -              # the copied pairing code; not in the shell 
 haven doctor                        # pairing, link state, token present (never its value)
 ```
 
-`haven doctor` ends with `link: connected`. The pairing code works once, for at most 10 minutes.
+`haven doctor` ends with `link: connected`. The pairing code works once, for at most 10 minutes. `sudo slyyd pair --data-dir <dir>` on the server prints one; both its forms work here, `slyy_…` and the JSON object.
 
 ## 5. Approve apps
 

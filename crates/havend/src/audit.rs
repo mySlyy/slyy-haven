@@ -33,12 +33,12 @@ impl Audit {
 
     /// Append one event. A full disk must not stop Haven, so a failure is
     /// logged and nothing else.
-    pub fn write<const N: usize>(&self, event: &str, more: [(&str, Value); N]) {
+    pub fn write(&self, event: &str, more: &[(&str, Value)]) {
         let mut v = vec![
             ("at".to_string(), Value::Num(state::now() as f64)),
             ("event".to_string(), Value::str(event)),
         ];
-        v.extend(more.map(|(k, x)| (k.to_string(), x)));
+        v.extend(more.iter().map(|(k, x)| (k.to_string(), x.clone())));
         let line = Value::Obj(v).to_json() + "\n";
         let _guard = self.lock.lock().unwrap();
         if let Err(e) = self.append(&line) {

@@ -13,7 +13,7 @@ Sie brauchen einen Mac mit Apple-Chip (M1 oder neuer) und macOS 13 oder neuer.
 
 ## Verbinden
 
-1. Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen **Kopplungscode**. Er gilt nur einmal und nur wenige Minuten.
+1. Bitten Sie die Person, die Ihren Slyy-Server betreut, um einen **Kopplungscode**. Er beginnt meist mit `slyy_`, gilt nur einmal und nur wenige Minuten.
 2. Kopieren Sie den ganzen Code, setzen Sie ihn in Slyy Haven ein und prüfen Sie, ob der angezeigte Server Ihrer ist.
 3. Klicken Sie auf **Verbinden**. Fragt macOS, ob Slyy Haven Geräte in Ihrem lokalen Netzwerk finden darf, klicken Sie auf **Erlauben**.
 
@@ -35,6 +35,7 @@ Möchten Sie das später ändern, öffnen Sie Slyy Haven:
 | Was Sie sehen | Was Sie tun können |
 | --- | --- |
 | Der Kopplungscode ist abgelaufen oder wird nicht angenommen | Bitten Sie um einen neuen Code. Ein Code gilt nur einmal. |
+| Für diesen Code brauchen Sie eine neuere Version von Haven | Installieren Sie das aktuelle Slyy Haven und setzen Sie den Code noch einmal ein. |
 | Haven erreicht den Server nicht | Prüfen Sie Ihre Internetverbindung. Verbinden Sie sich mit VPN oder Firmennetz, wenn Sie das sonst brauchen. Prüfen Sie dann in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Lokales Netzwerk“, ob Slyy Haven eingeschaltet ist. |
 | Dieser Mac kann nicht bestätigen, dass der Server echt ist | Versuchen Sie nicht, das zu umgehen. Klicken Sie auf **Details kopieren** und senden Sie die Details an die Person, die den Server betreut. |
 | Dieser Mac ist nicht mehr verbunden | Jemand hat den Mac am Server entfernt. Bitten Sie um einen neuen Kopplungscode und klicken Sie auf **Erneut verbinden**. |
