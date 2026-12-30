@@ -67,6 +67,7 @@ static void note(NSString *text, NSRect r, BOOL on) {
 
 # Where main.m says what it draws.
 NOTES = [
+    ('    alert.informativeText = text;\n', '    note([@"ASK " stringByAppendingString:text], NSZeroRect, YES);\n'),
     ('    [page addSubview:view];\n', '''    if ([view isKindOfClass:NSControl.class] && ![view isKindOfClass:NSImageView.class]) {
         BOOL typed = view == code, button = [view isKindOfClass:NSButton.class];
         note(typed ? [@"<code>" stringByAppendingString:code.stringValue] : button ? [(NSButton *)view title] : [(NSControl *)view stringValue], view.frame, [(NSControl *)view isEnabled]);

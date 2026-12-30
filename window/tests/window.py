@@ -264,6 +264,13 @@ def part1():
     check('a stopped daemon is started again', any(l.startswith('bootstrap') for l in launchctl()[n:]))
     shows('Connected', address)
 
+    # ---- uninstalled while the daemon does not answer
+    open('/tmp/broken', 'w').close()
+    subprocess.run(['/tmp/launchctl', 'bootout', 'x'])
+    shows('Haven could not start', seconds=30)
+    menu('uninstall:', '\r')
+    shows('ASK Haven could not disconnect the Mac')
+
 
 def part2():
     global APP

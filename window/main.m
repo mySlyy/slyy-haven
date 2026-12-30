@@ -335,7 +335,8 @@ typedef NS_ENUM(int, Screen) { Starting, Misplaced, Failed, TurnedOff, Running }
 }
 
 - (void)unload:(NSData *)data {
-    [self read:data];
+    // no answer at all is also a Mac that stays connected
+    if (![self read:data] && !failure) failure = [@{} retain];
     [self run:LAUNCHCTL with:@[ @"bootout", [self domain:@"/" LABEL] ] input:nil then:@selector(remove:)];
 }
 
