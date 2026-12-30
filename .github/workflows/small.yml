@@ -3,7 +3,7 @@ name: small
 # The small daemon and window (crates/haven-lite, window/), once through on a Mac:
 # tests with the system's TLS, build, signature, size, notarization, disk image, and
 # scripts/small_mac_check.py with the installed app. One job, because only it can
-# measure all of this. It runs for one branch only, and never next to ci.yml.
+# measure all of this, and scripts/small_journey_check.py with Mailr's client code. It runs for one branch only, and never next to ci.yml.
 on:
   push:
     branches: [ci/small-haven]
@@ -46,6 +46,24 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/small-macos.sh dist
 
+      # As in ci.yml: built before the certificate is on the machine, never uploaded.
+      - name: Mailr's client code
+        id: client
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          MAILR_COMMIT: e84505f6ff94fe121883bf48ffcf7a1f3372b536
+        run: |
+          set -euo pipefail
+          export MAILR="$RUNNER_TEMP/mailr"
+          git init -q "$MAILR"
+          git -C "$MAILR" fetch -q --depth 1 https://github.com/mySlyy/slyy-mailr "$MAILR_COMMIT"
+          git -C "$MAILR" checkout -q --detach FETCH_HEAD
+          [ "$(git -C "$MAILR" rev-parse HEAD)" = "$MAILR_COMMIT" ]
+          build=(swift build -c release --package-path scripts/mailr_client --scratch-path "$RUNNER_TEMP/client-build")
+          "${build[@]}"
+          cp "$("${build[@]}" --show-bin-path)/MailrClient" "$RUNNER_TEMP/MailrClient"
+
       - name: Sign
         id: sign
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -75,6 +93,9 @@ jobs:
             grep -qx "TeamIdentifier=$HAVEN_TEAM_ID" <<< "$info"
             grep -q "flags=.*(runtime)" <<< "$info"
           done
+          [ ! -e "$RUNNER_TEMP/MailrClient" ] || codesign --force --options runtime --timestamp \
+            --sign "Developer ID Application" --keychain "$KC" --identifier ai.slyy.haven.check \
+            --entitlements "$RUNNER_TEMP/havend.entitlements" "$RUNNER_TEMP/MailrClient"
 
       - name: Notarize and make the disk image
         id: image
@@ -127,6 +148,19 @@ jobs:
           hdiutil attach dist/slyy-haven-small.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/v1"
           hdiutil attach "$RUNNER_TEMP"/old/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/v2"
           python3 scripts/small_mac_check.py "$RUNNER_TEMP/v1/Slyy Haven.app" "$RUNNER_TEMP/v2/Slyy Haven.app" window-pictures
+
+      - name: In use, with Mailr's client code
+        if: ${{ !cancelled() && steps.image.outcome == 'success' && steps.client.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/MailrClient"; hdiutil detach "$RUNNER_TEMP/v3" || true' EXIT
+          # A check that failed may have left its Haven behind.
+          rm -rf "/Applications/Slyy Haven.app" ~/Library/LaunchAgents/ai.slyy.havend.plist ~/Library/Application\ Support/Slyy\ Haven
+          hdiutil attach dist/slyy-haven-small.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/v3"
+          python3 scripts/small_journey_check.py "$RUNNER_TEMP/v3/Slyy Haven.app" "$RUNNER_TEMP/MailrClient" "$HAVEN_TEAM_ID" window-pictures/journey
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
