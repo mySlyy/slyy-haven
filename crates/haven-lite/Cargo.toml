@@ -1,0 +1,18 @@
+[package]
+name = "haven-lite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Slyy Haven daemon for one DART at an IP address, built for size. Ships as `havend`."
+
+[[bin]]
+name = "havend-lite"
+path = "src/main.rs"
+
+[dependencies]
+libc = { version = "0.2", default-features = false }
+
+# The contract's generated decoders check what this daemon writes.
+[dev-dependencies]
+haven-core = { path = "../haven-core" }

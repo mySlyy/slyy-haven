@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/haven-core", "crates/havend"]
+members = ["crates/haven-core", "crates/havend", "crates/haven-lite"]
 
 [workspace.package]
 version = "0.3.2"
