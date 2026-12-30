@@ -1,0 +1,138 @@
+name: small
+
+# The small daemon and window (crates/haven-lite, window/), once through on a Mac:
+# tests with the system's TLS, build, signature, size, notarization, disk image, and
+# scripts/small_mac_check.py with the installed app. One job, because only it can
+# measure all of this. It runs for one branch only, and never next to ci.yml.
+on:
+  push:
+    branches: [ci/small-haven]
+
+permissions:
+  contents: read
+  actions: read # the 0.3.2 app of an earlier run, for upgrade and rollback
+
+concurrency:
+  group: small
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LIMIT: "99999"
+  SIGNATURE_SIZE: "9216"
+  SIGNATURE_PAGE: "16384"
+  # feat/ip-trust, ce0a395: 0.3.2 with trust by key.
+  OLD_RUN: "52605175617"
+
+jobs:
+  small:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      HAVEN_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APP: dist/Slyy Haven.app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo clippy -p haven-lite --all-targets -- -D warnings
+      # A Team ID would make the daemon refuse the unsigned test programs.
+      - run: env -u HAVEN_TEAM_ID cargo test -p haven-lite --no-fail-fast
+        if: ${{ !cancelled() }}
+      - run: python3 scripts/check_window_strings.py
+      - name: Build
+        id: build
+        if: ${{ !cancelled() }}
+        run: scripts/small-macos.sh dist
+
+      - name: Sign
+        id: sign
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          CERT_P12: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$CERT_P12" ] && [ -n "$HAVEN_TEAM_ID" ] || { echo "::error::no signing secrets"; exit 1; }
+          KC="$RUNNER_TEMP/haven.keychain-db"; KCPW="$(uuidgen)"
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 5400 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPW" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          sed "s/__TEAM_ID__/$HAVEN_TEAM_ID/" packaging/macos/havend.entitlements > "$RUNNER_TEMP/havend.entitlements"
+          sign() { codesign --force --options runtime --timestamp --signature-size "$SIGNATURE_SIZE" \
+            --pagesize "$SIGNATURE_PAGE" --sign "Developer ID Application" --keychain "$KC" "$@"; }
+          sign --identifier ai.slyy.havend --entitlements "$RUNNER_TEMP/havend.entitlements" "$APP/Contents/MacOS/havend"
+          sign "$APP"
+          codesign --verify --strict --deep --verbose=2 "$APP"
+          for part in havend SlyyHaven; do
+            info="$(codesign -dv --verbose=2 "$APP/Contents/MacOS/$part" 2>&1)"
+            grep -qx "TeamIdentifier=$HAVEN_TEAM_ID" <<< "$info"
+            grep -q "flags=.*(runtime)" <<< "$info"
+          done
+
+      - name: Notarize and make the disk image
+        id: image
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        env:
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          scripts/notarize.sh "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+          scripts/dmg-macos.sh "$APP" dist/slyy-haven-small.dmg
+          codesign --force --timestamp --signature-size "$SIGNATURE_SIZE" --sign "Developer ID Application" \
+            --keychain "$RUNNER_TEMP/haven.keychain-db" dist/slyy-haven-small.dmg
+          scripts/notarize.sh dist/slyy-haven-small.dmg
+          spctl --assess --type open --context context:primary-signature --verbose=2 dist/slyy-haven-small.dmg
+
+      - name: Remove signing keychain
+        if: ${{ always() }}
+        run: |
+          KC="$RUNNER_TEMP/haven.keychain-db"
+          [ -f "$KC" ] || exit 0
+          security list-keychains -d user -s $(security list-keychains -d user | tr -d '"' | grep -v "$KC")
+          security delete-keychain "$KC"
+
+      # The sizes as they are, then the limits: signed daemon and what people download.
+      - name: Size
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          { find "$APP" -type f -exec stat -f '%z %N' {} +; stat -f '%z %N' dist/*.dmg; } | tee -a "$GITHUB_STEP_SUMMARY"
+          size -m "$APP/Contents/MacOS/havend"
+          failed=0
+          scripts/size-check.sh "$APP/Contents/MacOS/havend" "$LIMIT" || failed=1
+          scripts/size-check.sh dist/slyy-haven-small.dmg "$LIMIT" || failed=1
+          exit $failed
+
+      - name: On this Mac
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          gh run download "$OLD_RUN" -R "$GITHUB_REPOSITORY" -n slyy-haven-mac-apple-silicon -D "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/old" && shasum -a 256 -c ./*.sha256)
+          trap 'hdiutil detach "$RUNNER_TEMP/v1" || true; hdiutil detach "$RUNNER_TEMP/v2" || true' EXIT
+          hdiutil attach dist/slyy-haven-small.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/v1"
+          hdiutil attach "$RUNNER_TEMP"/old/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/v2"
+          python3 scripts/small_mac_check.py "$RUNNER_TEMP/v1/Slyy Haven.app" "$RUNNER_TEMP/v2/Slyy Haven.app" window-pictures
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: small-haven
+          path: |
+            dist/*.dmg
+            window-pictures
+          if-no-files-found: ignore
