@@ -1,0 +1,15 @@
+[package]
+name = "haven-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Installs and updates Slyy Haven for the Slyy app that carries it (docs/desktop_apps.md)."
+
+[[bin]]
+name = "SlyyHavenInstaller"
+path = "src/main.rs"
+
+[dependencies]
+haven-core = { path = "../haven-core" }
+libc = { version = "0.2", default-features = false }

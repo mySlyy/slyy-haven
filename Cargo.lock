@@ -7,6 +7,14 @@ name = "haven-core"
 version = "0.3.2"
 
 [[package]]
+name = "haven-installer"
+version = "0.3.2"
+dependencies = [
+ "haven-core",
+ "libc",
+]
+
+[[package]]
 name = "havend"
 version = "0.3.2"
 dependencies = [
