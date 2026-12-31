@@ -14,8 +14,12 @@ extension Installation {
     /// A newer one stays; one that `isGenuine` refuses is replaced.
     func moveIn(isGenuine: (URL) -> Bool) throws -> URL {
         let files = FileManager.default
-        var folder = folders[folders.count - 1]
-        for place in folders.reversed() where files.isWritableFile(atPath: place.path) { folder = place }
+        // One at a time: a second app waits here and then finds what the first one
+        // put in place. The lock ends with this function, or with the process.
+        let lock = open(folders[0].path, O_RDONLY)
+        defer { close(lock) }
+        flock(lock, LOCK_EX)
+        var folder = folders.first { files.isWritableFile(atPath: $0.path) } ?? folders[folders.count - 1]
         for place in folders.reversed() {
             let present = place.appendingPathComponent("Slyy Haven.app")
             guard files.fileExists(atPath: present.path) else { continue }
@@ -88,7 +92,7 @@ extension Installation {
     }
 
     /// The Slyy apps this Mac has had. Without any, Haven was installed on its own and stays.
-    private var seenFile: URL { home.appendingPathComponent("Library/Application Support/Slyy Haven/apps_seen") }
+    private var seenFile: URL { data.appendingPathComponent("apps_seen") }
 
     var seenApps: [String] {
         (try? String(contentsOf: seenFile, encoding: .utf8))?.components(separatedBy: "\n") ?? []

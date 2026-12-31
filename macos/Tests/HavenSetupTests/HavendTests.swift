@@ -92,6 +92,13 @@ final class HavendTests {
 }
 
 @Suite struct HavenStatusTests {
+    @Test(arguments: ["", "[]", #"{"version":"1","link":{"state":"unpaired"}}"#,
+                      #"{"version":"1","link":{"state":"new"},"grants":{"apps":[],"pending":[]}}"#,
+                      #"{"version":"1","link":{"state":"paired"},"grants":{"apps":[{"app":"a"}],"pending":[]}}"#])
+    func anIncompleteStatusIsAnError(json: String) {
+        #expect(throws: Havend.Failure.self) { try HavenStatus(json: json) }
+    }
+
     @Test func readsAppsAndRequests() throws {
         let status = try HavenStatus(json: #"""
             {"version":"0.3.0","link":{"state":"repair_needed","url":"wss://slyy.example.com:8443/v1/racp/ws","device_id":"d"},

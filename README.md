@@ -168,7 +168,8 @@ What makes the difference:
 - **Checksums in the signature** for pages of 16 KB, the size Apple silicon uses, instead of 4 KB.
 - **Tables nobody reads**: function starts and exported symbols in both programs, Swift's symbols in the window.
 - **Icon** with 64 colours and without the 1024-pixel size; the largest previews use the one with 512.
-- **Disk image** without an icon of its own.
+- **Disk image** without an icon of its own and without a partition map (`-layout NONE`), which only disks need.
+- **`havend`'s JSON** read as dictionaries: `Decodable` types cost the window 18 KB of code.
 
 The size of a macOS program moves in steps of 16 KB, because its parts begin on page boundaries. Compare `size -m` (`__text`) for the real cost of a change.
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).

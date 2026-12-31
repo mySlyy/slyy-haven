@@ -146,9 +146,6 @@ package final class HavenModel {
         let keyRemoved = (try? await havend.run(["unpair"])) != nil
         do {
             try await havend.run(["uninstall"])
-            if FileManager.default.fileExists(atPath: installation.watchAgent.path) {
-                try FileManager.default.removeItem(at: installation.watchAgent)
-            }
             try installation.removeData()
         } catch {
             note(error)

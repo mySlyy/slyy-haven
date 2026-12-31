@@ -12,4 +12,4 @@ ditto "$app" "$work/content/$(basename "$app")"
 ln -s /Applications "$work/content/Applications"
 cp "$root/packaging/macos/DS_Store" "$work/content/.DS_Store"
 # LZMA, as in Slyy Mailr
-hdiutil create -volname "Slyy Haven" -srcfolder "$work/content" -fs HFS+ -format ULMO -ov "$dmg"
+hdiutil create -volname "Slyy Haven" -srcfolder "$work/content" -fs HFS+ -layout NONE -format ULMO -ov "$dmg"

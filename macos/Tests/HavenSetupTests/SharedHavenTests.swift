@@ -52,6 +52,20 @@ import Testing
         #expect(version(mac) == TestMac.version)
     }
 
+    @Test func twoAppsInstallOneAfterTheOther() async throws {
+        let mac = try carried()
+        let other = open(mac.home.path + "/Applications", O_RDONLY)
+        #expect(flock(other, LOCK_EX) == 0)
+        let second = Task.detached { try mac.installation.moveIn { _ in true } }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(!mac.exists(Self.haven))
+        // The first one is done, with a newer Haven: the second leaves it alone.
+        try mac.add(app: Self.haven, id: "ai.slyy.haven", version: "9.0")
+        close(other)
+        _ = try await second.value
+        #expect(version(mac) == "9.0")
+    }
+
     @Test func aDamagedCopyIsNotInstalled() async throws {
         let mac = try carried()
         let model = mac.model()

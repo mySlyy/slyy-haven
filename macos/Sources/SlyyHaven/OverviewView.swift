@@ -56,11 +56,9 @@ struct OverviewView: View {
             } header: {
                 Text("Apps")
             } footer: {
-                Text("Haven keeps working when you close this window. To disconnect or uninstall it, use the Slyy Haven menu at the top of the screen.")
+                Note("Haven keeps working when you close this window. To disconnect or uninstall it, use the Slyy Haven menu at the top of the screen.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // In line with the titles and the content of the sections.
                     .padding(.horizontal, 10)
