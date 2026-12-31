@@ -109,6 +109,22 @@ import Testing
         #expect(!mac.exists("Library/Application Support/Slyy Haven"))
     }
 
+    @Test func theAppIsRememberedDespiteAnOldWatch() async throws {
+        let (mac, model) = try await inUse()
+        _ = try await model.uninstall()
+        try mac.installation.watchPlist.write(to: mac.installation.watchAgent)
+        await mac.model().setUp()
+        #expect(mac.installation.seenApps.contains("ai.slyy.writer"))
+    }
+
+    @Test func settingUpAgainInTheSameWindowWatchesAgain() async throws {
+        let (mac, model) = try await inUse()
+        _ = try await model.uninstall()
+        await model.stopWatching()
+        await model.setUp()
+        #expect(mac.exists("Library/LaunchAgents/ai.slyy.haven.watch.plist"))
+    }
+
     @Test func anAppThatIsBeingUpdatedComesBack() async throws {
         let (mac, model) = try await inUse()
         try mac.remove(Self.writer)

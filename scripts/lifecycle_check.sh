@@ -182,7 +182,9 @@ wait_for "the copy inside the app still runs" '! pgrep -f "^$host/" >/dev/null'
 codesign --verify --strict --deep "$app" || fail "the copy in Applications is damaged"
 xattr -r "$app" | grep -q com.apple.quarantine && fail "the copy still counts as a download"
 "$havend" install
-wait_for "nothing watches for the last app" '[ -e "$watch" ] && grep -q ai.slyy.check "$data/apps_seen" 2>/dev/null'
+open "$app"
+wait_for "nothing watches for the last app" '[ -e "$watch" ]'
+wait_for "Haven did not notice the app" 'grep -q ai.slyy.check "$data/apps_seen" 2>/dev/null'
 osascript -e 'quit app id "ai.slyy.haven"' || pkill -x SlyyHaven || true
 
 step "Haven stays while a Slyy app is there"

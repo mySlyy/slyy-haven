@@ -125,15 +125,23 @@ extension HavenModel {
 
     /// Has launchd watch for the last app to go. Haven works without it.
     func startWatching() async {
+        guard !isWatching else { return }
+        isWatching = true
+        // A watch from an earlier Haven may have seen the app that brought this one
+        // before there was a folder to write that down.
+        try? installation.remember(installation.slyyApps())
         let plist = installation.watchPlist
         guard plist != NSDictionary(contentsOf: installation.watchAgent) else { return }
-        await stopWatching()
+        _ = try? await launchctl.run(["bootout", watchService])
         guard (try? plist.write(to: installation.watchAgent)) != nil else { return }
         _ = try? await launchctl.run(["bootstrap", "gui/\(getuid())", installation.watchAgent.path])
     }
 
     /// The last step of an uninstall: it ends this process if launchd started it.
     package func stopWatching() async {
-        _ = try? await launchctl.run(["bootout", "gui/\(getuid())/\(Installation.watchLabel)"])
+        isWatching = false
+        _ = try? await launchctl.run(["bootout", watchService])
     }
+
+    private var watchService: String { "gui/\(getuid())/\(Installation.watchLabel)" }
 }

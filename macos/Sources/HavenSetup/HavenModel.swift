@@ -34,6 +34,8 @@ package final class HavenModel {
     private let isTurnedOff: () -> Bool
     private let patience: TimeInterval
     private var triedSetUp = false
+    /// The watch for the last app is in place, as far as this process knows.
+    var isWatching = false
     private var connectingSince: Date?
 
     /// `isTurnedOff` says whether the user switched the background item off;

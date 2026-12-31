@@ -151,13 +151,13 @@ which compiles the standard library along ([Size](#size)).
 
 ## Size
 
-The download has to stay below 250,000 bytes. Measured on the signed files of 0.3.2 on 2026-12-29:
+The download has to stay below 250,000 bytes. Measured on the signed files of 0.3.3 on 2026-12-31:
 
 | | Bytes | Before (0.3.0) | Gate in CI |
 | --- | --- | --- | --- |
-| Disk image | 245,654 | 564,743 | 250,000 (`DMG_LIMIT`) |
+| Disk image | 245,125 | 564,743 | 250,000 (`DMG_LIMIT`) |
 | `havend` | 248,880 | 510,960 | 250,000 (`HAVEND_LIMIT`) |
-| App on disk: `havend`, window (346,864), icon (18,784), texts | 629,599 | 1,016,847 | 665,600 (`APP_LIMIT`) |
+| App on disk: `havend`, window, icon (18,784), texts | 631,498 | 1,016,847 | 665,600 (`APP_LIMIT`) |
 
 **The installed app is above 250 KB.** It holds two programs, and `havend` alone takes 249 KB of them. Only `havend` without a window would be below. A window written with AppKit in Objective-C would be smaller than the one in SwiftUI, but not small enough: an empty one already has 51 KB.
 
