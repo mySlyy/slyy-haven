@@ -17,6 +17,10 @@ package final class HavenModel {
 
     /// Called before every change; the app hangs its view updates on it.
     package var willChange: () -> Void = {}
+    /// Whether a Slyy Haven.app is signed as this one is.
+    package var isGenuine: (URL) -> Bool = { _ in false }
+    /// Opens the Haven in Applications and quits this copy.
+    package var handOver: (URL) -> Void = { _ in }
 
     package private(set) var screen = Screen.starting { willSet { willChange() } }
     /// The last thing that went wrong, in `havend`'s words, for support.
@@ -24,18 +28,23 @@ package final class HavenModel {
     /// Haven has been trying to reach the server for a while.
     package private(set) var isStruggling = false { willSet { willChange() } }
 
-    private let installation: Installation
+    let installation: Installation
     private let havend: Havend
+    let launchctl: Havend
     private let isTurnedOff: () -> Bool
     private let patience: TimeInterval
     private var triedSetUp = false
+    /// The watch for the last app is in place, as far as this process knows.
+    var isWatching = false
     private var connectingSince: Date?
 
     /// `isTurnedOff` says whether the user switched the background item off;
     /// `patience` is how long connecting may take before the app offers help.
     package init(
-        installation: Installation, havend: Havend, patience: TimeInterval = 10, isTurnedOff: @escaping () -> Bool
+        installation: Installation, havend: Havend, patience: TimeInterval = 10,
+        launchctl: Havend = Havend(program: URL(fileURLWithPath: "/bin/launchctl")), isTurnedOff: @escaping () -> Bool
     ) {
+        self.launchctl = launchctl
         self.installation = installation
         self.havend = havend
         self.patience = patience
@@ -47,6 +56,8 @@ package final class HavenModel {
     package func refresh() async {
         guard screen != .settingUp else { return }
         guard installation.isInApplications else {
+            // Once by itself; after that the window offers it.
+            if installation.isCarried, screen == .starting, (try? moveIn()) != nil { return }
             screen = .moveToApplications
             return
         }
@@ -64,6 +75,7 @@ package final class HavenModel {
         let isCurrent = agentProgram == nil || (isOurs && status?.version == installation.version)
         if let status, isCurrent {
             show(status)
+            if agentProgram != nil { await startWatching() }
         } else if agentProgram == nil {
             screen = .welcome
         } else if isTurnedOff() {
@@ -74,6 +86,17 @@ package final class HavenModel {
             await setUp()
         } else if screen != .setUpFailed {
             screen = .setUpFailed
+        }
+    }
+
+    /// Puts this copy into Applications and hands over to the one there.
+    package func moveIn() throws {
+        do {
+            handOver(try installation.moveIn(isGenuine: isGenuine))
+            screen = .settingUp
+        } catch {
+            note(error)
+            throw error
         }
     }
 
@@ -89,6 +112,7 @@ package final class HavenModel {
             }
             triedSetUp = false
             show(status)
+            await startWatching()
         } catch {
             note(error)
             screen = isTurnedOff() ? .turnedOff : .setUpFailed
@@ -143,7 +167,7 @@ package final class HavenModel {
         await refresh()
     }
 
-    private func readStatus() async throws -> HavenStatus {
+    func readStatus() async throws -> HavenStatus {
         try HavenStatus(json: await havend.run(["status", "--json"]))
     }
 

@@ -6,6 +6,8 @@ You need a Mac with an Apple chip (M1 or newer) and macOS 13 or later.
 
 ## Install
 
+A Slyy app that brings Haven installs it for you when you first use an AI feature. Then only the pairing below is left.
+
 1. Download **SlyyHaven.dmg** and open it. The person who runs your Slyy server tells you where to get it.
 2. Drag **Slyy Haven** onto the **Applications** folder next to it.
 3. Open **Slyy Haven** from your Applications folder. macOS asks whether you want to open an app from the internet. Click **Open**.
@@ -54,5 +56,9 @@ If your Mac is lost or stolen, tell the person who runs your Slyy server at once
 Download the new SlyyHaven.dmg. Quit Slyy Haven if its window is open. Drag Slyy Haven onto Applications, click **Replace**, and open it once. Your connection and your permissions stay.
 
 ## Uninstall
+
+When you delete the last Slyy app, Haven removes itself after five minutes, with its settings, its permissions and its key.
+
+To remove it before that:
 
 Open Slyy Haven, choose **Slyy Haven > Uninstall Slyy Haven…** from the menu bar and confirm. This removes Haven from your Mac, with its settings, its permissions and its key to the server.

@@ -19,14 +19,10 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Connect to your Slyy server")
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(code == nil
+            Heading("Connect to your Slyy server")
+            Note(code == nil
                 ? "Ask the person who runs your Slyy server for a pairing code. Copy the whole text and paste it here. A code works once and only for a few minutes."
                 : "Check that this is your server. If you are not sure, ask the person who gave you the code.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
             Group {
                 if let code { summary(code) } else { input }
@@ -66,16 +62,12 @@ struct ConnectView: View {
                     Button("Cancel", action: cancel)
                         .keyboardShortcut(.cancelAction)
                 }
-                if needsNewCode {
-                    let another = Button("Use Another Code") { pasted = "" }
-                    if shownProblem?.needsServerAdmin == true { another } else { another.primary() }
-                } else if problem == .untrusted {
-                    Button("Try Again", action: connect)
-                } else {
-                    Button(problem == nil ? "Connect" : "Try Again", action: connect)
-                        .primary()
-                        .disabled(code == nil)
+                let next = Button(needsNewCode ? "Use Another Code" : problem == nil ? "Connect" : "Try Again") {
+                    if needsNewCode { pasted = "" } else { connect() }
                 }
+                .disabled(code == nil)
+                // With a problem that only the server's side can solve, copying the details leads on.
+                if shownProblem?.needsServerAdmin == true { next } else { next.primary() }
             }
             .controlSize(.large)
         }

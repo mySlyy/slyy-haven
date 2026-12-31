@@ -151,13 +151,13 @@ which compiles the standard library along ([Size](#size)).
 
 ## Size
 
-The download has to stay below 250,000 bytes. Measured on the signed files of 0.3.2 on 2026-12-29:
+The download has to stay below 250,000 bytes. Measured on the signed files of 0.3.3 on 2026-12-31:
 
 | | Bytes | Before (0.3.0) | Gate in CI |
 | --- | --- | --- | --- |
-| Disk image | 245,654 | 564,743 | 250,000 (`DMG_LIMIT`) |
+| Disk image | 245,125 | 564,743 | 250,000 (`DMG_LIMIT`) |
 | `havend` | 248,880 | 510,960 | 250,000 (`HAVEND_LIMIT`) |
-| App on disk: `havend`, window (346,864), icon (18,784), texts | 629,599 | 1,016,847 | 665,600 (`APP_LIMIT`) |
+| App on disk: `havend`, window, icon (18,784), texts | 631,498 | 1,016,847 | 665,600 (`APP_LIMIT`) |
 
 **The installed app is above 250 KB.** It holds two programs, and `havend` alone takes 249 KB of them. Only `havend` without a window would be below. A window written with AppKit in Objective-C would be smaller than the one in SwiftUI, but not small enough: an empty one already has 51 KB.
 
@@ -168,7 +168,8 @@ What makes the difference:
 - **Checksums in the signature** for pages of 16 KB, the size Apple silicon uses, instead of 4 KB.
 - **Tables nobody reads**: function starts and exported symbols in both programs, Swift's symbols in the window.
 - **Icon** with 64 colours and without the 1024-pixel size; the largest previews use the one with 512.
-- **Disk image** without an icon of its own.
+- **Disk image** without an icon of its own and without a partition map (`-layout NONE`), which only disks need.
+- **`havend`'s JSON** read as dictionaries: `Decodable` types cost the window 18 KB of code.
 
 The size of a macOS program moves in steps of 16 KB, because its parts begin on page boundaries. Compare `size -m` (`__text`) for the real cost of a change.
 Banned crates are listed in `deny.toml` (tokio, hyper, reqwest, rustls, serde_json, rusqlite, ...).
@@ -215,6 +216,7 @@ Users: [`docs/user_guide.md`](docs/user_guide.md), [Deutsch](docs/user_guide.de.
 
 - It runs the `havend` in its bundle and reads `status --json`; it never opens the socket. Deciding, pairing and revoking stay with the signature `ai.slyy.havend`. The pairing code goes to `havend pair -` through a pipe, not as an argument.
 - `havend` runs in place from the bundle, so there is one copy on disk and replacing the app is the update. The app installs the agent again when the agent's path or version differs.
+- One Haven for all Slyy apps: an app carries it and opens it, the last app to go takes it along (`SharedHaven.swift`, [spec](docs/spec.md#install-discovery-updates)).
 - Nothing stays resident. When an app asks for access, `havend` opens the app with `/usr/bin/open -b ai.slyy.haven`. While its window is visible the app asks `havend` for the state every 3 s.
 - It must run from an Applications folder: a copy on the disk image or in Downloads would leave the agent pointing at nothing.
 

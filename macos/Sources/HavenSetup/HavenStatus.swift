@@ -58,36 +58,37 @@ package struct HavenStatus: Equatable, Sendable {
 
 extension HavenStatus {
     package init(json: String) throws {
-        struct Reply: Decodable {
-            struct Link: Decodable { let state: String; let url: String? }
-            struct Ask: Decodable { let classes: [String]?; let agent: Bool? }
-            struct Entry: Decodable {
-                let request_id: String?
-                let app: String
-                let name: String
-                let classes: [String]?
-                let agent: Bool?
-                let ask: Ask?
-            }
-            struct Grants: Decodable { let apps: [Entry]; let pending: [Entry] }
-            let version: String
-            let link: Link
-            let grants: Grants
+        let reply = JSONObject(json)
+        let link = reply?["link"] as? JSONObject, grants = reply?["grants"] as? JSONObject
+        guard let version = reply?["version"] as? String, let state = link?["state"] as? String,
+              let apps = grants?["apps"] as? [JSONObject], let pending = grants?["pending"] as? [JSONObject]
+        else { throw Havend.Failure(message: "unknown answer from havend") }
+        guard let known = Link(rawValue: state) else { throw Havend.Failure(message: "unknown link state \(state)") }
+        self.version = version
+        self.link = known
+        host = (link?["url"] as? String).flatMap { URLComponents(string: $0)?.encodedHost }
+        self.apps = try apps.map { try App($0, access: $0) }
+        requests = try pending.compactMap {
+            guard let id = $0["request_id"] as? String else { return nil }
+            return Request(id: id, app: try App($0, access: $0["ask"] as? JSONObject))
         }
-        let reply = try JSONDecoder().decode(Reply.self, from: Data(json.utf8))
-        guard let link = Link(rawValue: reply.link.state) else {
-            throw Havend.Failure(message: "unknown link state \(reply.link.state)")
-        }
-        self.version = reply.version
-        self.link = link
-        host = reply.link.url.flatMap { URLComponents(string: $0)?.encodedHost }
-        apps = reply.grants.apps.map {
-            App(key: $0.app, name: $0.name, access: Access(classes: $0.classes ?? [], agent: $0.agent ?? false))
-        }
-        requests = reply.grants.pending.compactMap {
-            guard let id = $0.request_id else { return nil }
-            let ask = Access(classes: $0.ask?.classes ?? [], agent: $0.ask?.agent ?? false)
-            return Request(id: id, app: App(key: $0.app, name: $0.name, access: ask))
-        }
+    }
+}
+
+private extension HavenStatus.App {
+    init(_ entry: JSONObject, access: JSONObject?) throws {
+        guard let key = entry["app"] as? String, let name = entry["name"] as? String
+        else { throw Havend.Failure(message: "unknown answer from havend") }
+        self.init(key: key, name: name, access: HavenStatus.Access(
+            classes: access?["classes"] as? [String] ?? [], agent: access?["agent"] as? Bool ?? false))
+    }
+}
+
+typealias JSONObject = [String: Any]
+
+extension JSONObject {
+    init?(_ json: String) {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? JSONObject else { return nil }
+        self = object
     }
 }

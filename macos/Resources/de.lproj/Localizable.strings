@@ -1,8 +1,8 @@
 /* Setup */
 "Setting up Haven…" = "Haven wird eingerichtet …";
 "Move Slyy Haven to Applications" = "Slyy Haven in „Programme“ bewegen";
-"Drag Slyy Haven into your Applications folder, then open it from there." = "Ziehen Sie Slyy Haven in den Ordner „Programme“ und öffnen Sie es dort.";
-"Open Applications Folder" = "Ordner „Programme“ öffnen";
+"Haven works from your Applications folder, for all Slyy apps on this Mac." = "Haven arbeitet im Ordner „Programme“, für alle Slyy-Apps auf diesem Mac.";
+"Move to Applications" = "In „Programme“ bewegen";
 "Welcome to Slyy Haven" = "Willkommen bei Slyy Haven";
 "Haven lets the apps on this Mac use AI on your Slyy server. You decide which apps may do so. Haven works in the background and starts when you log in." = "Mit Haven nutzen die Apps auf diesem Mac die KI auf Ihrem Slyy-Server. Sie entscheiden, welche Apps das dürfen. Haven arbeitet im Hintergrund und startet, wenn Sie sich anmelden.";
 "Set Up Haven" = "Haven einrichten";

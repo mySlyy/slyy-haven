@@ -28,8 +28,8 @@ struct ContentView: View {
             ProgressView("Setting up Haven…")
         case .moveToApplications:
             Message("Move Slyy Haven to Applications",
-                    text: "Drag Slyy Haven into your Applications folder, then open it from there.") {
-                Button("Open Applications Folder") { haven.openApplications() }.primary()
+                    text: "Haven works from your Applications folder, for all Slyy apps on this Mac.") {
+                Button("Move to Applications") { haven.perform { try $0.moveIn() } }.primary()
             }
         case .welcome:
             Message("Welcome to Slyy Haven",
@@ -98,6 +98,33 @@ extension View {
     }
 }
 
+/// What a screen is about.
+struct Heading: View {
+    let text: LocalizedStringKey
+
+    init(_ text: LocalizedStringKey) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.title2.weight(.semibold))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// An explanation in as many lines as it needs.
+struct Note: View {
+    let text: LocalizedStringKey
+
+    init(_ text: LocalizedStringKey) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// What to do when the server cannot be reached. Since macOS 15 the user can deny
 /// an app the local network, and nothing else on the Mac explains that.
 struct UnreachableHint: View {
@@ -139,13 +166,9 @@ struct Message<Actions: View>: View {
                 }
             }
             .accessibilityHidden(true)
-            Text(title)
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
+            Heading(title)
                 .padding(.top, 12)
-            Text(text)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Note(text)
                 .frame(maxWidth: 340)
                 .padding(.top, 8)
             Spacer()

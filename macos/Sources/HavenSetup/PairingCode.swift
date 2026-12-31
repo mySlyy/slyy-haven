@@ -35,10 +35,9 @@ package struct PairingCode: Equatable, Sendable {
             if character.isWhitespace { return nil }
             return "\u{201C}\u{201D}\u{201E}\u{201F}".contains(character) ? "\"" : character
         })
-        struct Payload: Decodable { let slyy: Int; let url: String; let token: String; let exp: String }
-        guard let payload = try? JSONDecoder().decode(Payload.self, from: Data(text.utf8)), payload.slyy == 1,
-              let host = Self.host(payload.url),
-              let expires = Self.date(payload.exp)
+        guard let payload = JSONObject(text), payload["slyy"] as? Int == 1, payload["token"] is String,
+              let host = (payload["url"] as? String).flatMap(Self.host),
+              let expires = (payload["exp"] as? String).flatMap(Self.date)
         else { return nil }
         self.text = text
         self.host = host

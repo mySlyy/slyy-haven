@@ -3,7 +3,19 @@ import SwiftUI
 
 #if !SNAPSHOTS
 @main
+enum Main {
+    /// Not `async`: SwiftUI runs the main loop itself.
+    static func main() {
+        guard CommandLine.arguments.contains("--watch") else { return SlyyHavenApp.main() }
+        Task { @MainActor in
+            await Haven.watch()
+            exit(0)
+        }
+        dispatchMain()
+    }
+}
 #endif
+
 struct SlyyHavenApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @StateObject private var haven = Haven()

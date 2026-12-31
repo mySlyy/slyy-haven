@@ -15,10 +15,7 @@ struct RequestView: View {
         VStack(spacing: 0) {
             Spacer()
             AppIcon(app: request.app, size: 64)
-            Text("Allow “\(request.app.displayName)” to use your Slyy server?")
-                .font(.title2.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
+            Heading("Allow “\(request.app.displayName)” to use your Slyy server?")
                 .padding(.top, 12)
             identity
                 .font(.callout)
@@ -36,10 +33,8 @@ struct RequestView: View {
             }
             .multilineTextAlignment(.leading)
             .padding(.top, 20)
-            Text("You can change your decision in Slyy Haven at any time.")
+            Note("You can change your decision in Slyy Haven at any time.")
                 .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 16)
             Spacer()
             // Neither is the default: Return must not grant access by accident.
