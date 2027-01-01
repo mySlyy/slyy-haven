@@ -91,9 +91,9 @@ not retriable). Bad params: `-32602`, message names the field.
   unique per request (random per-process prefix + counter), `app` = the caller's app key,
   `max_tokens` → `maxTokens`; `completion/delta` → `chat/delta` (`streamId` → Haven's own
   `stream_id`). RACP errors: `INVALID_ARGUMENT`, `PAYLOAD_TOO_LARGE`, `IDEMPOTENCY_CONFLICT` →
-  `-32602`; `UNAUTHORIZED`, `FORBIDDEN`, `METHOD_NOT_FOUND`, `CAPABILITY_UNAVAILABLE`,
-  `PROTOCOL_MISMATCH`, `AGENT_UNAVAILABLE` → `SLYYD_UNAVAILABLE`; others (`RATE_LIMITED`, …) →
-  `PROVIDER_ERROR`. `data.hint` carries the RACP code and `(retriable)`.
+  `-32602`; `UNAUTHORIZED`, `FORBIDDEN`, `METHOD_NOT_FOUND`, `PROTOCOL_MISMATCH`,
+  `AGENT_UNAVAILABLE` → `SLYYD_UNAVAILABLE`; others (`CAPABILITY_UNAVAILABLE`: no model for the class,
+  `RATE_LIMITED`, …) → `PROVIDER_ERROR`. `data.hint` carries the RACP code and `(retriable)`.
 - <a id="app-runs"></a>**App runs** (`runs.rs`, mapping in `haven-core/src/assist.rs`; hub specs 002, 003).
   `assist/run` → `session/create` (ephemeral, one per run) → `tools/advertise` → `turn/start`;
   `run_id` is the turn's id. `session/event` → `assist/event`; `tool/execute` → `app_tools/call`,

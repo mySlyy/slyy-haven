@@ -353,9 +353,11 @@ pub fn haven_error(e: &racp::RemoteError) -> proto::Error {
         r::UNAUTHORIZED
         | r::FORBIDDEN
         | r::METHOD_NOT_FOUND
-        | r::CAPABILITY_UNAVAILABLE
         | r::PROTOCOL_MISMATCH
         | r::AGENT_UNAVAILABLE => code::SLYYD_UNAVAILABLE,
+        // Slyyd is there but offers no model for the class (e.g. no --model-smart): not "unavailable", or apps tell
+        // the user the DART cannot be reached. Same answer Haven gives itself for vision/embed (server.rs).
+        r::CAPABILITY_UNAVAILABLE => code::PROVIDER_ERROR,
         // slyyd U2. Not in RACP's list of codes yet; any string is valid there.
         "BUDGET_EXCEEDED" => code::BUDGET_EXCEEDED,
         _ => code::PROVIDER_ERROR,
@@ -657,6 +659,16 @@ mod tests {
             &json::parse(r#"{"code":-32601,"message":"m","data":{"code":"METHOD_NOT_FOUND","message":"m","retriable":false,"traceId":"t"}}"#).unwrap(),
         );
         assert_eq!(haven_error(&e).code, code::SLYYD_UNAVAILABLE);
+        // A DART without a model for the class: the link is fine, so no data.configured, and the hint names it.
+        let e = remote_error(
+            &json::parse(r#"{"code":-32000,"message":"class smart not offered","data":{"code":"CAPABILITY_UNAVAILABLE","message":"m","retriable":false,"traceId":"t"}}"#).unwrap(),
+        );
+        let v = haven_error(&e).to_json().to_json();
+        assert!(
+            v.contains(r#""code":-32006"#) && v.contains(r#""hint":"CAPABILITY_UNAVAILABLE""#),
+            "{v}"
+        );
+        assert!(!v.contains("configured"), "{v}");
         // Slyyd's spec (U2) names the code; the app says "AI budget reached".
         let e = remote_error(
             &json::parse(r#"{"code":-32000,"message":"m","data":{"code":"BUDGET_EXCEEDED","message":"m","retriable":false,"traceId":"t"}}"#).unwrap(),
